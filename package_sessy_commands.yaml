@@ -81,6 +81,8 @@ script:
       setpoint_l2: {}
       setpoint_l3: {}
     sequence:
+      # Keep the REST error visible, but do not propagate one failed write through the template
+      # number and strategy automation. The next P1 update retries the setpoint.
       - action: rest_command.sessy_set_power_setpoint_distributed
         data:
           host: !secret sessy_url
@@ -88,6 +90,7 @@ script:
           setpoint_l1: '{{setpoint_l1}}'
           setpoint_l2: '{{setpoint_l2}}'
           setpoint_l3: '{{setpoint_l3}}'
+        continue_on_error: true
  
 input_select:
   sessy_strategy:

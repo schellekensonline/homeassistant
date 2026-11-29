@@ -13,7 +13,7 @@ sensor:
     headers:
       Authorization: !secret sessy_auth_basic
     value_template: "{{ value_json.strategy }}"
-    scan_interval: 15
+    scan_interval: 60
 
   - platform: rest
     name: "Sessy EOL NS Data"
@@ -28,7 +28,7 @@ sensor:
     json_attributes:
       - network_switch
       - inverters
-    scan_interval: 15
+    scan_interval: 60
 
   - platform: rest
     name: "Sessy power status data"
@@ -42,7 +42,7 @@ sensor:
       - sessy
       - grid
       - solar
-    scan_interval: 15
+    scan_interval: 30
 
   # Energy after the grid-side power sign convention:
   # positive = discharging, negative = charging.
