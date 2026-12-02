@@ -14,20 +14,6 @@ input_select:
       # the ESPHome player shows when there is nothing to list.
       - "Geen albums gevonden"
 
-template:
-  # ESPHome expects the literal string "none" when no album art is active, so it can clear the
-  # online image without trying to fetch an invalid URL.
-  - sensor:
-      - name: "Music Assistant Active Album Art"
-        unique_id: music_assistant_active_album_art
-        state: >
-          {% set player = 'media_player.esp32_s3_box_player' %}
-          {% if has_value(player) and state_attr(player, 'entity_picture') %}
-            {{ state_attr(player, 'entity_picture') }}
-          {% else %}
-            none
-          {% endif %}
-
 # Single entry point for the ESP32 box: it only asks for a favourite to be selected/played.
 # If the option is already the current selection the input_select would not change, so the
 # automation below would never fire; in that case play it here. Otherwise set the select and
