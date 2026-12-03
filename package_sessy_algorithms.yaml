@@ -549,6 +549,46 @@ input_number:
 
 
 automation:
+  # A prolonged loss of battery telemetry latches automatic control off. The user must choose
+  # Heuristic or EMHASS again after the hardware is checked, so a Sessy recovery cannot resume an
+  # old automatic strategy unexpectedly.
+  - id: sessy_control_off_after_power_loss
+    alias: "Sessy control off after power loss"
+    description: "Disables automatic battery control when battery telemetry stays unavailable"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ not (states('sensor.sessy_grid_total_power') | is_number) }}
+        for: "00:05:00"
+    conditions:
+      - condition: template
+        value_template: "{{ not is_state('input_select.sessy_auto_api_control_strategy', 'Off') }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.sessy_zom_power_floor
+        data:
+          value: 0
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.sessy_auto_api_control_strategy
+        data:
+          option: "Off"
+      - action: persistent_notification.create
+        data:
+          title: "Sessy automatische besturing uit"
+          notification_id: sessy_power_unavailable
+          message: >-
+            De Sessy leverde langer dan vijf minuten geen bruikbaar batterijvermogen. De
+            automatische strategie staat nu op Off. Kies na controle van de Sessy opnieuw
+            Heuristic of EMHASS.
+      - action: logbook.log
+        data:
+          name: Sessy
+          message: "Battery telemetry unavailable for 5 minutes; automatic control latched Off"
+
   - id: sessy_automatic_api_strategy_auto
     alias: "Sessy automatic API Strategy auto"
     description: "Switches API strategy based on price, and remaining solar forecast"
@@ -566,6 +606,10 @@ automation:
         # Only the Heuristic mode picks the API strategy for you; Off leaves your own choice in
         # sessy_api_strategy alone and EMHASS has its own controller (2026-10-04).
         value_template: "{{ is_state('input_select.sessy_auto_api_control_strategy','Heuristic') }}"
+      - condition: template
+        value_template: >-
+          {{ states('sensor.sessy_grid_total_power') | is_number
+             and states('sensor.sessy_battery_state_of_charge') | is_number }}
     actions:
       - action: input_select.select_option
         target:
@@ -666,6 +710,10 @@ automation:
         value_template: "{{ not is_state('input_select.sessy_api_strategy','Manual') }}"
       - condition: template
         value_template: "{{ is_state('input_select.sessy_strategy','POWER_STRATEGY_API') }}"
+      - condition: template
+        value_template: >-
+          {{ states('sensor.sessy_grid_total_power') | is_number
+             and states('sensor.sessy_battery_state_of_charge') | is_number }}
     actions:
       - action: number.set_value
         target:
