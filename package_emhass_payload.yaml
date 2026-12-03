@@ -170,6 +170,18 @@ script:
                      >= now().timestamp() - 3600 %}
             {% set soc_now =
                  (soc_source.state | float(soc_fallback)) if soc_valid else soc_fallback %}
+            {# With Sessy unavailable, remove the battery from the optimisation rather than
+               planning against stale battery state. The load sensor has already switched to the
+               remaining live sources with battery power assumed idle. #}
+            {% set battery_available =
+                 states('sensor.sessy_grid_total_power') is not none
+                 and states('sensor.sessy_grid_total_power') | is_number %}
+            {% set battery_charge_max =
+                 states('input_number.sessy_api_strategy_max_charge_power') | int(6000)
+                 if battery_available else 0 %}
+            {% set battery_discharge_max =
+                 states('input_number.sessy_api_strategy_max_discharge_power') | int(3000)
+                 if battery_available else 0 %}
             {% if send_thermal %}
             {# Pass the same 15-minute outdoor forecast to EMHASS and the HA Q calculation. #}
             {% set weather_content = weather_response.content
@@ -413,8 +425,9 @@ script:
               "prediction_horizon": {{ n }},
               {% if day_ahead or dry_run %}"lp_solver_timeout": 90,{% endif %}
               {# Match actuator limits so EMHASS cannot plan power the Sessy will clip. #}
-              "battery_charge_power_max": {{ states('input_number.sessy_api_strategy_max_charge_power') | int(6000) }},
-              "battery_discharge_power_max": {{ states('input_number.sessy_api_strategy_max_discharge_power') | int(3000) }},
+              "set_use_battery": {{ battery_available | tojson }},
+              "battery_charge_power_max": {{ battery_charge_max }},
+              "battery_discharge_power_max": {{ battery_discharge_max }},
               "soc_init": {{ (soc_now / 100) | round(3) }},
               "soc_final": 0.02{% if not day_ahead and send_thermal %},
               {# Only the MPC publish path needs these explicit thermal sensor IDs. #}

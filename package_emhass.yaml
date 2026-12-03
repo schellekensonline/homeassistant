@@ -14,9 +14,10 @@ template:
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement
-        # A few-second Sessy/GoodWe dropout must not poison the rolling ML window. Hold the last
-        # complete four-source snapshot for at most five minutes; a longer outage stays
-        # unavailable so EMHASS still fails closed instead of accepting stale invented load.
+        # A short source dropout uses the last complete four-source snapshot. After that bridge,
+        # a missing Sessy reading means the installed battery is unavailable: calculate from the
+        # remaining live sources with battery power assumed idle. Other missing inputs still make
+        # the sensor unavailable rather than inventing load.
         availability: >-
           {% set tot_p1  = states('sensor.p1_meter_3c39e72e6af0_active_power') | float("unknown") %}
           {% set tot_pv  = states('sensor.goodwe_total_pv_input_power') | float("unknown") %}
@@ -35,10 +36,12 @@ template:
                snapshot_at is not none
                and now().timestamp() - (snapshot_at | float(0)) <= 300
                and snapshot.get('p1') | is_number
-               and snapshot.get('pv') | is_number
-               and snapshot.get('bat') | is_number
-               and snapshot.get('hp') | is_number %}
-          {{ live_ready or snapshot_ready }}
+                 and snapshot.get('pv') | is_number
+                 and snapshot.get('bat') | is_number
+                 and snapshot.get('hp') | is_number %}
+          {% set battery_idle_ready =
+               tot_p1 | is_number and tot_pv | is_number and tot_hp | is_number %}
+          {{ live_ready or snapshot_ready or battery_idle_ready }}
         state: >-
           {# All terms use "positive = delivering" so they add up to the house consumption #}
           {% set live_p1  = states('sensor.p1_meter_3c39e72e6af0_active_power') | float("unknown") %}
@@ -48,28 +51,78 @@ template:
           {% set live_ready =
                live_p1 | is_number and live_pv | is_number
                and live_bat | is_number and live_hp | is_number %}
+          {% set snapshot_at =
+               state_attr('input_datetime.emhass_power_input_snapshot_at', 'timestamp') %}
+          {% set snapshot_text = states('input_text.emhass_power_input_snapshot') %}
+          {% set snapshot =
+               snapshot_text | from_json
+               if snapshot_text not in ['unknown', 'unavailable', 'none', ''] else {} %}
+          {% set snapshot_ready =
+               snapshot_at is not none
+               and now().timestamp() - (snapshot_at | float(0)) <= 300
+               and snapshot.get('p1') | is_number
+               and snapshot.get('pv') | is_number
+               and snapshot.get('bat') | is_number
+               and snapshot.get('hp') | is_number %}
+          {% set battery_idle_ready =
+               live_p1 | is_number and live_pv | is_number and live_hp | is_number %}
           {% if live_ready %}
             {% set tot_p1 = live_p1 %}
             {% set tot_pv = live_pv %}
             {% set tot_bat = live_bat %}
             {% set tot_hp = live_hp %}
+          {% elif snapshot_ready %}
+            {% set tot_p1 = snapshot.get('p1') | float(0) %}
+            {% set tot_pv = snapshot.get('pv') | float(0) %}
+            {% set tot_bat = snapshot.get('bat') | float(0) %}
+            {% set tot_hp = snapshot.get('hp') | float(0) %}
           {% else %}
+            {% set tot_p1 = live_p1 | float(0) if battery_idle_ready else 0 %}
+            {% set tot_pv = live_pv | float(0) if battery_idle_ready else 0 %}
+            {# A confirmed long battery outage leaves the remaining live sources authoritative. #}
+            {% set tot_bat = 0 %}
+            {% set tot_hp = live_hp | float(0) if battery_idle_ready else 0 %}
+          {% endif %}
+          {# P1 transients can briefly make the balance negative. #}
+          {{ max(tot_p1 + tot_pv + tot_bat - tot_hp, 0) | round(2) }}
+        attributes:
+          battery_available: >-
+            {{ states('sensor.sessy_grid_total_power') | is_number }}
+          battery_source: >-
+            {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float("unknown") %}
+            {% set pv = states('sensor.goodwe_total_pv_input_power') | float("unknown") %}
+            {% set bat = states('sensor.sessy_grid_total_power') | float("unknown") %}
+            {% set hp = states('sensor.therma_v_electric_power') | float("unknown") %}
             {% set snapshot_at =
                  state_attr('input_datetime.emhass_power_input_snapshot_at', 'timestamp') %}
             {% set snapshot_text = states('input_text.emhass_power_input_snapshot') %}
             {% set snapshot =
                  snapshot_text | from_json
                  if snapshot_text not in ['unknown', 'unavailable', 'none', ''] else {} %}
-            {% set snapshot_fresh =
+            {% set snapshot_ready =
                  snapshot_at is not none
-                 and now().timestamp() - (snapshot_at | float(0)) <= 300 %}
-            {% set tot_p1 = snapshot.get('p1', 0) | float(0) if snapshot_fresh else 0 %}
-            {% set tot_pv = snapshot.get('pv', 0) | float(0) if snapshot_fresh else 0 %}
-            {% set tot_bat = snapshot.get('bat', 0) | float(0) if snapshot_fresh else 0 %}
-            {% set tot_hp = snapshot.get('hp', 0) | float(0) if snapshot_fresh else 0 %}
-          {% endif %}
-          {# P1 transients can briefly make the balance negative. #}
-          {{ max(tot_p1 + tot_pv + tot_bat - tot_hp, 0) | round(2) }}
+                 and now().timestamp() - (snapshot_at | float(0)) <= 300
+                 and snapshot.get('p1') | is_number
+                 and snapshot.get('pv') | is_number
+                 and snapshot.get('bat') | is_number
+                 and snapshot.get('hp') | is_number %}
+            {% if p1 | is_number and pv | is_number and bat | is_number and hp | is_number %}
+            live
+            {% elif snapshot_ready %}
+            snapshot
+            {% elif p1 | is_number and pv | is_number and hp | is_number %}
+            assumed_idle
+            {% else %}
+            unavailable
+            {% endif %}
+          degraded: >-
+            {% if states('sensor.sessy_grid_total_power') | is_number %}
+            false
+            {% else %}
+            {{ states('sensor.p1_meter_3c39e72e6af0_active_power') | is_number
+               and states('sensor.goodwe_total_pv_input_power') | is_number
+               and states('sensor.therma_v_electric_power') | is_number }}
+            {% endif %}
 
       # The day plan's value for the *current* quarter, so it can go on a history graph next to
       # the quarter-hour plan. The day-ahead mirror itself only changes when a new plan is
@@ -335,6 +388,7 @@ template:
           {% set room = states['sensor.therma_v_room_temperature'] %}
           {% set dhw = states['sensor.therma_v_dhw_temperature'] %}
           {% set soc = states['sensor.sessy_battery_state_of_charge'] %}
+          {% set battery_live = states('sensor.sessy_grid_total_power') | is_number %}
           {% if room is none
                 or room.state | is_number == false
                 or not (5 <= room.state | float(0) <= 35)
@@ -349,11 +403,12 @@ template:
                                 as_timestamp(dhw.last_updated, 0)) < cutoff %}
             {% set warnings.items = warnings.items + ['dhw_temperature'] %}
           {% endif %}
-          {% if soc is none
+          {% if battery_live
+                and (soc is none
                 or soc.state | is_number == false
                 or not (0 <= soc.state | float(0) <= 100)
                 or as_timestamp(soc.last_reported,
-                                as_timestamp(soc.last_updated, 0)) < cutoff %}
+                                as_timestamp(soc.last_updated, 0)) < cutoff) %}
             {% set warnings.items = warnings.items + ['battery_soc'] %}
           {% endif %}
           {{ warnings.items | join(', ') if warnings.items else 'ok' }}

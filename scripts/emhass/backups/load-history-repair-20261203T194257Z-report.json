@@ -1,0 +1,267 @@
+{
+  "mode": "dry-run",
+  "entity_id": "sensor.emhass_house_power_no_def_loads",
+  "window_hours": 50.0,
+  "rows_in_window": 60889,
+  "numeric_rows": 60872,
+  "changes": [
+    {
+      "state_id": 589064933,
+      "timestamp": "2026-12-03T13:57:20.176504+00:00",
+      "old_state": "unavailable",
+      "new_state": "217.93",
+      "before": "2026-12-03T13:53:16.747162+00:00",
+      "before_state": "214.0",
+      "after": "2026-12-03T14:09:46.748242+00:00",
+      "after_state": "230.0"
+    },
+    {
+      "state_id": 589070775,
+      "timestamp": "2026-12-03T14:10:16.453220+00:00",
+      "old_state": "unavailable",
+      "new_state": "184.66",
+      "before": "2026-12-03T14:10:11.499797+00:00",
+      "before_state": "184.0",
+      "after": "2026-12-03T14:18:46.512009+00:00",
+      "after_state": "253.0"
+    },
+    {
+      "state_id": 589074581,
+      "timestamp": "2026-12-03T14:19:16.481807+00:00",
+      "old_state": "unavailable",
+      "new_state": "244.96",
+      "before": "2026-12-03T14:19:11.512235+00:00",
+      "before_state": "245.0",
+      "after": "2026-12-03T15:13:25.068676+00:00",
+      "after_state": "219.0"
+    },
+    {
+      "state_id": 589084461,
+      "timestamp": "2026-12-03T14:53:05.231442+00:00",
+      "old_state": "unknown",
+      "new_state": "228.75",
+      "before": "2026-12-03T14:19:11.512235+00:00",
+      "before_state": "245.0",
+      "after": "2026-12-03T15:13:25.068676+00:00",
+      "after_state": "219.0"
+    },
+    {
+      "state_id": 589084962,
+      "timestamp": "2026-12-03T14:53:52.654967+00:00",
+      "old_state": "unavailable",
+      "new_state": "228.37",
+      "before": "2026-12-03T14:19:11.512235+00:00",
+      "before_state": "245.0",
+      "after": "2026-12-03T15:13:25.068676+00:00",
+      "after_state": "219.0"
+    },
+    {
+      "state_id": 589095724,
+      "timestamp": "2026-12-03T15:13:55.215117+00:00",
+      "old_state": "unavailable",
+      "new_state": "222.00",
+      "before": "2026-12-03T15:13:54.762228+00:00",
+      "before_state": "222.0",
+      "after": "2026-12-03T15:18:25.028919+00:00",
+      "after_state": "224.0"
+    },
+    {
+      "state_id": 589098684,
+      "timestamp": "2026-12-03T15:18:55.406642+00:00",
+      "old_state": "unavailable",
+      "new_state": "225.12",
+      "before": "2026-12-03T15:18:52.756541+00:00",
+      "before_state": "225.0",
+      "after": "2026-12-03T15:32:24.967655+00:00",
+      "after_state": "261.0"
+    },
+    {
+      "state_id": 589106784,
+      "timestamp": "2026-12-03T15:32:55.839303+00:00",
+      "old_state": "unavailable",
+      "new_state": "279.04",
+      "before": "2026-12-03T15:32:53.756042+00:00",
+      "before_state": "279.0",
+      "after": "2026-12-03T16:21:55.664730+00:00",
+      "after_state": "331.0"
+    },
+    {
+      "state_id": 589133006,
+      "timestamp": "2026-12-03T16:27:20.742173+00:00",
+      "old_state": "unavailable",
+      "new_state": "343.80",
+      "before": "2026-12-03T16:22:25.577777+00:00",
+      "before_state": "317.0",
+      "after": "2026-12-03T16:31:25.218793+00:00",
+      "after_state": "366.0"
+    },
+    {
+      "state_id": 589135102,
+      "timestamp": "2026-12-03T16:31:55.556817+00:00",
+      "old_state": "unavailable",
+      "new_state": "355.96",
+      "before": "2026-12-03T16:31:51.393695+00:00",
+      "before_state": "356.0",
+      "after": "2026-12-03T17:53:25.430481+00:00",
+      "after_state": "313.0"
+    },
+    {
+      "state_id": 589170988,
+      "timestamp": "2026-12-03T17:53:56.315405+00:00",
+      "old_state": "unavailable",
+      "new_state": "314.99",
+      "before": "2026-12-03T17:53:55.378466+00:00",
+      "before_state": "315.0",
+      "after": "2026-12-03T18:02:55.427600+00:00",
+      "after_state": "311.0"
+    },
+    {
+      "state_id": 589177259,
+      "timestamp": "2026-12-03T18:08:20.738359+00:00",
+      "old_state": "unavailable",
+      "new_state": "395.72",
+      "before": "2026-12-03T18:07:55.641201+00:00",
+      "before_state": "314.0",
+      "after": "2026-12-03T18:17:27.208484+00:00",
+      "after_state": "2175.0"
+    },
+    {
+      "state_id": 589181435,
+      "timestamp": "2026-12-03T18:17:55.590693+00:00",
+      "old_state": "unavailable",
+      "new_state": "2184.44",
+      "before": "2026-12-03T18:17:52.791694+00:00",
+      "before_state": "2188.0",
+      "after": "2026-12-03T18:40:25.723979+00:00",
+      "after_state": "465.0"
+    },
+    {
+      "state_id": 589190058,
+      "timestamp": "2026-12-03T18:40:55.585794+00:00",
+      "old_state": "unavailable",
+      "new_state": "534.99",
+      "before": "2026-12-03T18:40:53.776445+00:00",
+      "before_state": "535.0",
+      "after": "2026-12-03T19:40:41.668737+00:00",
+      "after_state": "516.0"
+    },
+    {
+      "state_id": 589201156,
+      "timestamp": "2026-12-03T19:15:37.050574+00:00",
+      "old_state": "unknown",
+      "new_state": "523.97",
+      "before": "2026-12-03T18:40:53.776445+00:00",
+      "before_state": "535.0",
+      "after": "2026-12-03T19:40:41.668737+00:00",
+      "after_state": "516.0"
+    },
+    {
+      "state_id": 589201621,
+      "timestamp": "2026-12-03T19:15:42.882176+00:00",
+      "old_state": "unavailable",
+      "new_state": "523.94",
+      "before": "2026-12-03T18:40:53.776445+00:00",
+      "before_state": "535.0",
+      "after": "2026-12-03T19:40:41.668737+00:00",
+      "after_state": "516.0"
+    },
+    {
+      "state_id": 589210653,
+      "timestamp": "2026-12-03T19:40:36.379455+00:00",
+      "old_state": "unknown",
+      "new_state": "516.03",
+      "before": "2026-12-03T18:40:53.776445+00:00",
+      "before_state": "535.0",
+      "after": "2026-12-03T19:40:41.668737+00:00",
+      "after_state": "516.0"
+    }
+  ],
+  "remaining_non_numeric": [
+    {
+      "state_id": 589064933,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T13:57:20.176504+00:00"
+    },
+    {
+      "state_id": 589070775,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T14:10:16.453220+00:00"
+    },
+    {
+      "state_id": 589074581,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T14:19:16.481807+00:00"
+    },
+    {
+      "state_id": 589084461,
+      "state": "unknown",
+      "timestamp": "2026-12-03T14:53:05.231442+00:00"
+    },
+    {
+      "state_id": 589084962,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T14:53:52.654967+00:00"
+    },
+    {
+      "state_id": 589095724,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T15:13:55.215117+00:00"
+    },
+    {
+      "state_id": 589098684,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T15:18:55.406642+00:00"
+    },
+    {
+      "state_id": 589106784,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T15:32:55.839303+00:00"
+    },
+    {
+      "state_id": 589133006,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T16:27:20.742173+00:00"
+    },
+    {
+      "state_id": 589135102,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T16:31:55.556817+00:00"
+    },
+    {
+      "state_id": 589170988,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T17:53:56.315405+00:00"
+    },
+    {
+      "state_id": 589177259,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T18:08:20.738359+00:00"
+    },
+    {
+      "state_id": 589181435,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T18:17:55.590693+00:00"
+    },
+    {
+      "state_id": 589190058,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T18:40:55.585794+00:00"
+    },
+    {
+      "state_id": 589201156,
+      "state": "unknown",
+      "timestamp": "2026-12-03T19:15:37.050574+00:00"
+    },
+    {
+      "state_id": 589201621,
+      "state": "unavailable",
+      "timestamp": "2026-12-03T19:15:42.882176+00:00"
+    },
+    {
+      "state_id": 589210653,
+      "state": "unknown",
+      "timestamp": "2026-12-03T19:40:36.379455+00:00"
+    }
+  ],
+  "backup": "/config/scripts/emhass/backups/load-history-repair-20261203T194257Z-backup.json"
+}
