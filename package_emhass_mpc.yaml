@@ -72,6 +72,43 @@ automation:
           - action: rest_command.emhass_publish
             data: {}
             continue_on_error: true
+      # Load-input pre-check: with the load sensor unavailable, EMHASS rejects every payload
+      # with HTTP 400 because the load history cannot be verified. Skip the tick with the
+      # failing source named instead of paying the full retry ladder for a guaranteed failure.
+      # Only P1, PV and the heat pump can block here: a dead battery keeps the sensor
+      # available through its assumed-idle fallback.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ states('sensor.emhass_house_power_no_def_loads')
+                 in ['unknown', 'unavailable', 'none', ''] }}
+        then:
+          - variables:
+              missing_sources: >-
+                {% set ns = namespace(missing=[]) %}
+                {% set checks = [
+                     ('P1', 'sensor.p1_meter_3c39e72e6af0_active_power'),
+                     ('PV', 'sensor.goodwe_total_pv_input_power'),
+                     ('heat pump', 'sensor.therma_v_electric_power')] %}
+                {% for label, entity in checks %}
+                  {% if not states(entity) | is_number %}
+                    {% set ns.missing = ns.missing + [label] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.missing | join(', ') if ns.missing else 'unknown source' }}
+          - action: system_log.write
+            data:
+              level: warning
+              logger: emhass.inputs
+              message: >-
+                EMHASS MPC skipped: the load input is unavailable (missing or non-numeric:
+                {{ missing_sources }}). The previous plan remains authoritative; the next
+                quarter is retried.
+          - action: logbook.log
+            data:
+              name: EMHASS
+              message: "MPC skipped: load input unavailable ({{ missing_sources }})"
+          - stop: "Load input unavailable; MPC tick skipped without changing the plan"
       # Shared price guard: it logs the problem and returns 'run' or 'skip'.
       - action: script.emhass_price_guard
         data:
@@ -131,9 +168,11 @@ automation:
             data:
               level: warning
               message: >-
-                {% set c = mpc_response.content | default('') %}EMHASS MPC failed:
+                {% set c = mpc_response.content | default('') %}
+                {# EMHASS puts the actual error line at the end of the log body; log the tail. #}
+                EMHASS MPC failed:
                 status={{ mpc_response.status | default('no answer') }}
-                body={{ (c if c is string else c | tojson)[:200] }}
+                body=...{{ (c if c is string else c | tojson)[-200:] }}
           # No answer usually means EMHASS is restarting. Wait once and retry the unchanged
           # full thermal payload before treating the failure as an infeasible plan.
           - if:
@@ -441,10 +480,10 @@ automation:
                         De kwartierrun is mislukt met de volledige warmtemodellen, ook na
                         het verlagen van de plan-side minimum-run tot 0 kwartieren.
                         Eerste poging: {{ mpc_response.status | default('geen antwoord') }}
-                        ({{ (c1 if c1 is string else c1 | tojson)[:200] }}).
+                        ({{ (c1 if c1 is string else c1 | tojson)[-200:] }}).
                         Terugval zonder warmtemodellen:
                         {{ mpc_retry.status | default('geen antwoord') }}
-                        ({{ (c2 if c2 is string else c2 | tojson)[:200] }}).
+                        ({{ (c2 if c2 is string else c2 | tojson)[-200:] }}).
                   - action: logbook.log
                     data:
                       name: EMHASS
