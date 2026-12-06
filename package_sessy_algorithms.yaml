@@ -183,7 +183,12 @@ template:
           solar_remain_east: "{{ states('sensor.energy_production_today_remaining_east') | float(0) }}"
           solar_remain_west: "{{ states('sensor.energy_production_today_remaining_west') | float(0) }}"
           solar_remain_wh:   "{{ (solar_remain_west + solar_remain_east)*1000 }}"
-          daily_use:  "{{ states('sensor.average_daily_energy_used_in_home')  | float(0) }}"
+          # Non-zero fallback (2026-12-06): float(0) collapsed the reserve below to 1 Wh while
+          # the 7-day average is still rebuilding after a restart, which let the heuristic sell
+          # into a high price during that startup window. 12 kWh is a typical non-heating day;
+          # the higher 30-52 values only occur while the heat pump heats. The real value takes
+          # over as soon as the average sensor leaves unknown.
+          daily_use:  "{{ states('sensor.average_daily_energy_used_in_home')  | float(12) }}"
           # Fall back to the default 25% when the helper is unknown, so a startup-order
           # problem cannot silently drop the night reserve to zero. The helper has no
           # dashboard card on purpose: the value is a house constant that stays at 25%.

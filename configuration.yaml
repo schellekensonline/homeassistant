@@ -5,7 +5,7 @@ default_config:
 # Logging settings
 logger:
   default: warning
-  # logs:
+  logs:
   #   homeassistant.components.modbus: debug
   #   pymodbus: debug
 

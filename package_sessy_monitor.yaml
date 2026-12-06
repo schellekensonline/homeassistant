@@ -43,6 +43,18 @@ template:
         delay_on: "00:00:30"
         delay_off: "00:02:00"
 
+      # Execution watchdog (2026-12-06): on means a commanded floor/setpoint produced no
+      # matching response in the Sessy's own grid power for the patience window. The streak
+      # helper counts missed 5-minute checks, so on == streak * 5 >= patience. See the
+      # sessy_execution_watchdog automation at the bottom of this file.
+      - name: "Sessy setpoint execution"
+        unique_id: sessy_setpoint_execution
+        device_class: problem
+        state: >-
+          {% set streak = states('input_number.sessy_execution_fail_streak') | int(0) %}
+          {% set patience = [states('input_number.sessy_execution_check_patience_minutes') | int(15), 5] | max %}
+          {{ streak * 5 >= patience }}
+
 automation:
   - id: sessy_api_unreachable_alert
     alias: "Sessy API unreachable"
@@ -157,3 +169,164 @@ automation:
           message: >-
             OTA-status: {{ state_attr('sensor.sessy_firmware', 'self').get('state') }}
             ({{ state_attr('sensor.sessy_firmware', 'self').get('update_progress') }}%)
+
+  - id: sessy_execution_watchdog
+    alias: "Sessy execution watchdog"
+    description: >-
+      Flags a battery that accepts commands but does not act (BMS error, 2026-12-06):
+      a commanded floor/setpoint without the matching response in the Sessy's own grid
+      power. Does not switch anything off; the alarm is a notification plus
+      binary_sensor.sessy_setpoint_execution.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: input_number.sessy_zom_power_floor
+        id: command
+      - trigger: state
+        entity_id: input_number.sessy_power_setpoint
+        id: command
+      - trigger: state
+        entity_id: sensor.sessy_grid_total_power
+        id: evidence
+      # Heartbeat: while a command stands, identical telemetry does not retrigger the
+      # state trigger (HA does not record identical posts), so the watchdog re-checks
+      # on its own 5-minute clock. The streak math (streak * 5 >= patience) assumes
+      # this interval.
+      - trigger: time_pattern
+        minutes: "/5"
+        id: tick
+    actions:
+      - variables:
+          on_emhass: "{{ is_state('input_select.sessy_auto_api_control_strategy','EMHASS') }}"
+          on_heuristic: "{{ is_state('input_select.sessy_auto_api_control_strategy','Heuristic') }}"
+          fresh: "{{ is_state('binary_sensor.emhass_forecast_fresh','on') }}"
+          hyst: "{{ states('input_number.sessy_api_strategy_inverter_hysteresis_power') | float(250) | abs }}"
+          patience: "{{ [states('input_number.sessy_execution_check_patience_minutes') | int(15), 5] | max }}"
+          prev_streak: "{{ states('input_number.sessy_execution_fail_streak') | int(0) }}"
+          # Positive = discharge, negative = charge: the same sign convention as
+          # script.sessy_set_power and sensor.sessy_grid_total_power.
+          commanded: >-
+            {% if on_emhass and fresh %}
+              {{ states('input_number.sessy_zom_power_floor') | float(0) }}
+            {% elif on_heuristic %}
+              {{ states('input_number.sessy_power_setpoint') | float(0) }}
+            {% else %}
+              0
+            {% endif %}
+          # Unavailable telemetry is neither evidence of failure nor forgiveness: the
+          # streak stands until a numeric reading arrives (the telemetry-loss latch
+          # owns the unavailable case).
+          measured: >-
+            {{ states('sensor.sessy_grid_total_power') | float
+               if states('sensor.sessy_grid_total_power') | is_number else none }}
+      - choose:
+          # No explicit command anywhere (Off, plain ZoM, stale plan): clear the streak.
+          - conditions: "{{ commanded == 0 }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ prev_streak > 0 }}"
+                then:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: input_number.sessy_execution_fail_streak
+                    data:
+                      value: 0
+          # Telemetry down: leave the streak standing, wait for the next numeric reading.
+          - conditions: "{{ measured is none }}"
+            sequence:
+              - stop: "no measured evidence"
+          # Command answered: clear the streak, and resolve the alarm when it was raised.
+          - conditions: >-
+              {{ (commanded > 0 and measured >= commanded - hyst)
+                 or (commanded < 0 and -measured >= -commanded - hyst) }}
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ prev_streak > 0 }}"
+                then:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: input_number.sessy_execution_fail_streak
+                    data:
+                      value: 0
+                  - if:
+                      - condition: template
+                        value_template: "{{ prev_streak * 5 >= patience }}"
+                    then:
+                        - action: persistent_notification.create
+                          data:
+                            title: "Sessy voert setpoints weer uit"
+                            notification_id: sessy_execution_problem
+                            message: >-
+                              De Sessy reageert weer binnen de hysterese
+                              (gecontroleerd {{ now().strftime('%d-%m %H:%M') }}).
+          # Command standing but no response: count the miss and raise the alarm once,
+          # when the patience window is crossed.
+          - conditions: "{{ commanded != 0 and measured is not none }}"
+            sequence:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.sessy_execution_fail_streak
+                data:
+                  value: "{{ prev_streak + 1 }}"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ (prev_streak + 1) * 5 >= patience and prev_streak * 5 < patience }}
+                then:
+                    - action: persistent_notification.create
+                      data:
+                        title: "Sessy voert setpoints niet uit"
+                        notification_id: sessy_execution_problem
+                        message: >-
+                          Commando {{ commanded }} W levert al ~{{ patience }} minuten geen
+                          respons: de Sessy meet {{ measured }} W
+                          (SoC {{ states('sensor.sessy_battery_state_of_charge') }} %).
+                          Mogelijk BMS-error: controleer de Sessy.
+                    - action: notify.mobile_app_iphone_jan
+                      data:
+                        title: "Sessy voert setpoints niet uit"
+                        message: >-
+                          Commando {{ commanded }} W, gemeten {{ measured }} W
+                          (SoC {{ states('sensor.sessy_battery_state_of_charge') }} %)
+                    - action: logbook.log
+                      data:
+                        name: Sessy
+                        message: >-
+                          Execution watchdog: command {{ commanded }} W without response
+                          (measured {{ measured }} W) for ~{{ patience }} minutes
+
+
+# --- Execution watchdog (2026-12-06) -----------------------------------------
+# The 2026-12-03..06 BMS-error outage exposed a blind spot: the Sessy REST kept
+# answering with healthy-looking values (sessy_grid_total_power read 0.0 throughout)
+# while the battery executed nothing, so neither the telemetry-loss latch above nor
+# the EMHASS battery_available gate could fire. This watchdog only watches quarters
+# where an explicit command exists: EMHASS with a non-zero ZoM floor (the plan told
+# the battery to move) or the Heuristic power setpoint. Plain ZoM (floor 0) is
+# intentionally unwatched: there the battery balances autonomously and idle is a
+# legal answer. Nothing is redefined here: the response tolerance reads
+# sessy_api_strategy_inverter_hysteresis_power, "a command exists" means the
+# floor/setpoint is non-zero (already gated by sessy_emhass_mode_deadband in the
+# mode logic), and the patience is the one new knob below. The streak helper counts
+# missed 5-minute checks; a fresh-herstart value of 0 simply means "no misses".
+
+input_number:
+  sessy_execution_check_patience_minutes:
+    name: "Sessy execution check patience"
+    min: 5
+    max: 120
+    step: 5
+    mode: box
+    unit_of_measurement: "min"
+    initial: 15
+  sessy_execution_fail_streak:
+    name: "Sessy execution fail streak"
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "misses"
+    initial: 0
