@@ -3,8 +3,10 @@
 # The Harmony remote entity, hub id, config file, device list and command lists are all discovered
 # at runtime. Only the two helper entity ids below are static.
 #
-# The hub stores its exported configuration as harmony_<hub-id>.conf in the Home Assistant config
-# directory. The file integration needs that directory in allowlist_external_dirs.
+# The hub stores its exported configuration as harmony_<hub-id>.conf under
+# /config/.storage/harmony/ (current HA; the integration no longer writes it to the config
+# root). The file integration needs that directory reachable via allowlist_external_dirs,
+# which the blanket /config entry covers.
 #
 # Reference article (Dutch):
 # https://pcgsm.nl/ohh/2026/02/16/home-assistant-logitech-harmony-de-ultieme-integratie-volledige-handleiding/
@@ -44,7 +46,7 @@ script:
         continue_on_error: true
         response_variable: harmony_data
         data:
-          file_name: "harmony_{{ hub_id }}.conf"
+          file_name: "/config/.storage/harmony/harmony_{{ hub_id }}.conf"
           file_encoding: JSON
       - condition: template
         value_template: "{{ harmony_data is defined and harmony_data.data is defined }}"
@@ -112,7 +114,7 @@ automation:
         continue_on_error: true
         response_variable: harmony_data
         data:
-          file_name: "harmony_{{ hub_id }}.conf"
+          file_name: "/config/.storage/harmony/harmony_{{ hub_id }}.conf"
           file_encoding: JSON
       - condition: template
         value_template: "{{ harmony_data is defined and harmony_data.data is defined }}"

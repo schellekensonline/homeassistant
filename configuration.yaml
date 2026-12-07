@@ -3,9 +3,11 @@
 default_config:
 
 # Logging settings
+# An empty `logs:` key (all entries commented out) fails HA 2026.12 validation
+# ("expected a mapping ... got None"); keep the key commented out until it has entries.
 logger:
   default: warning
-  logs:
+  # logs:
   #   homeassistant.components.modbus: debug
   #   pymodbus: debug
 
