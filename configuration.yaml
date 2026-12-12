@@ -76,6 +76,7 @@ homeassistant:
     garage_door_pack:                   !include package_garage_door.yaml
     music_assistant_pack:               !include package_music_assistant.yaml
     harmony_commands_pack:              !include package_harmony_commands.yaml
+    doorbell_chime_pack:                !include package_doorbell_chime.yaml
     sessy_sensors_pack:                 !include package_sessy_sensors.yaml
     sessy_commands_pack:                !include package_sessy_commands.yaml
     sessy_algorithms_pack:              !include package_sessy_algorithms.yaml

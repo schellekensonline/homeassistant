@@ -1,0 +1,44 @@
+# Supplementary doorbell chime on the ESP32 S3 box player. The physical bell still rings via
+# doorbell-controller's relay sequence; this makes the bell audible in rooms where it is not.
+# The chime itself lives in the box firmware (announcement pipeline on the internal ES8311
+# speaker, see esp32-s3-box-player.yaml); this automation only forwards the button press.
+# Device-to-device without HA is not possible with the ESPHome native API (server-only), and
+# an MQTT detour was deliberately rejected: the API action reuses the always-present
+# HA connection and keeps one transport per device.
+automation:
+  - id: doorbell_chime_on_box_player_auto
+    alias: "Doorbell chime on S3 box player auto"
+    description: >-
+      Plays the firmware-embedded chime on the box's internal speaker when either doorbell
+      button is pressed. Both buttons play the same chime; the firmware script runs in
+      restart mode, so a repeat press starts a fresh chime.
+    mode: restart
+    triggers:
+      # Entity IDs include the area and device prefix as assigned by the entity registry
+      # (Spook flagged the bare doorbell_button_1/2 IDs as unknown, 2026-12-12).
+      - trigger: state
+        entity_id: binary_sensor.hallway_doorbell_controller_doorbell_button_1
+        to: "on"
+      - trigger: state
+        entity_id: binary_sensor.hallway_doorbell_controller_doorbell_button_2
+        to: "on"
+      # The relay-melody buttons (also pressed by the controller itself on a physical press
+      # device-side, which does not fire these events - so no double trigger). Listening to
+      # them means every origin of the relay melody rings the chime.
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: button
+          service: press
+          service_data:
+            entity_id: button.hallway_doorbell_controller_doorbell_sound_1
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: button
+          service: press
+          service_data:
+            entity_id: button.hallway_doorbell_controller_doorbell_sound_2
+    actions:
+      - action: esphome.esp32_s3_box_player_play_doorbell_chime
+        data: {}
