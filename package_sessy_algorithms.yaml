@@ -296,6 +296,45 @@ template:
           excluded: "{{ is_state('input_boolean.sessy_zom_exclude_heat_pump','on') }}"
           fallback: "{{ not (states('sensor.kwh_meter_heat_pump_active_power') | is_number) }}"
 
+  # Moving average of the ZoM input over the last x P1 samples (x = decimation factor), plus a
+  # sample counter. `sessy_api_strategy_auto` only acts when count wraps to 0, so the setpoint is
+  # written every x-th P1 update while the controller sees the averaged input. The attributes read
+  # this sensor's own previous render (standard ringbuffer pattern); the buffer is re-capped when
+  # x changes, and at x=1 the MA is just the latest sample.
+  - trigger:
+      - trigger: state
+        entity_id: sensor.p1_meter_3c39e72e6af0_active_power
+      - trigger: state
+        entity_id: input_boolean.sessy_zom_exclude_heat_pump
+      - trigger: homeassistant
+        event: start
+    sensor:
+      - name: "Sessy ZoM input power MA"
+        unique_id: sessy_zom_input_power_ma
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >-
+          {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+          {% set samples = state_attr('sensor.sessy_zom_input_power_ma','samples') | default([], true) %}
+          {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
+          {% set hp = states('sensor.kwh_meter_heat_pump_active_power') | float(0) %}
+          {% set raw = (p1 - hp) if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') else p1 %}
+          {% set buf = (samples + [raw])[-x:] %}
+          {{ (buf | sum / buf | length) | round(1) }}
+        attributes:
+          samples: >-
+            {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+            {% set samples = state_attr('sensor.sessy_zom_input_power_ma','samples') | default([], true) %}
+            {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
+            {% set hp = states('sensor.kwh_meter_heat_pump_active_power') | float(0) %}
+            {% set raw = (p1 - hp) if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') else p1 %}
+            {{ (samples + [raw])[-x:] }}
+          count: >-
+            {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+            {% set c = state_attr('sensor.sessy_zom_input_power_ma','count') | default(0, true) | int %}
+            {{ (c + 1) % x }}
+
 input_boolean:
   # One switch for "the heat pump belongs to EMHASS" (2026-10-05): gates the measured side
   # (ZoM sees P1 minus the HP) and the plan side (the mode logic reads p_grid_forecast minus the HP
@@ -333,6 +372,26 @@ input_select:
       - "Zero on Meter Charge"
       - "Proportional Discharge"
       - "Proportional Charge"
+
+  # Decimation factor for the ZoM setpoint updates (2026-12-13): the strategy automation only
+  # writes a new setpoint every x-th P1 update and feeds the moving average of the last x P1
+  # samples into the controller; zom_gain is scaled by x so the loop bandwidth is unchanged.
+  # initial "1" is only the first-boot default (every P1 update = old behaviour); restore_state
+  # keeps the chosen value across restarts.
+  sessy_zom_decimation_factor:
+    name: "Sessy ZoM decimation factor"
+    icon: mdi:chart-bell-curve
+    initial: "1"
+    options:
+      - "1"
+      - "2"
+      - "3"
+      - "4"
+      - "5"
+      - "6"
+      - "8"
+      - "10"
+      - "12"
 
 input_number:
   # Deadband for the EMHASS mode choice (2026-10-04): inside this band around 0 the plan counts as
@@ -702,12 +761,17 @@ automation:
     description: "Calculates applicable API setpoints and applies them when Sessy is set to POWER_STRATEGY_API"
     mode: restart
     triggers:
-      # Runs on the corrected meter's clock: `sensor.sessy_zom_input_power` is itself triggered by
-      # P1 (and by the exclude switch), so the P1 cadence is kept while the value for that same P1
-      # update is read - no one-cycle staleness from a separate template update.
+      # Runs on the corrected meter's clock: `sensor.sessy_zom_input_power_ma` is itself triggered
+      # by P1 (and by the exclude switch), so the P1 cadence is kept while the averaged value for
+      # that same P1 update is read - no one-cycle staleness from a separate template update.
+      # The count condition below makes this act only every x-th P1 update (x = decimation factor);
+      # at x=1 count is always 0 and every P1 update acts, the pre-decimation behaviour.
       - trigger: state
-        entity_id: sensor.sessy_zom_input_power
+        entity_id: sensor.sessy_zom_input_power_ma
     conditions:
+      - condition: template
+        # Decimation gate: only run when the MA sensor's sample counter wrapped to 0.
+        value_template: "{{ (state_attr('sensor.sessy_zom_input_power_ma','count') | default(0, true) | int) == 0 }}"
       - condition: template
         # Manual writes 0, so the setpoint slider is the only writer then. In EMHASS mode this
         # layer keeps running on purpose: it is the ZoM part that executes the plan's wish
@@ -726,7 +790,7 @@ automation:
         data:
           value: >-
             {% set strategy     = states('input_select.sessy_api_strategy') %}
-            {% set p1_power     = states('sensor.sessy_zom_input_power') | float(states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0)) %} {# Fall back to raw P1 while the ZoM source is unavailable. #}
+            {% set p1_power     = states('sensor.sessy_zom_input_power_ma') | float(states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0)) %} {# Fall back to raw P1 while the MA source is unavailable. #}
             {% set zom_state    = states('number.sessy_api_strategy_zom_state') | float(0) %}
             {% set soc          = states('sensor.sessy_battery_state_of_charge') | float(0) %}
             {% set max_charge_power    = states('input_number.sessy_api_strategy_max_charge_power') | float(0) %}
@@ -740,7 +804,8 @@ automation:
             {% set usable_wh  = state_attr('sensor.sessy_api_strategy_estimated_energy_surplus','usable_wh') | float(0) %}
             {% set soc_floor  = 0 if usable_wh <= 0 else 100 * remain_wh / usable_wh %} {# Reserve floor covers the rest of today and tonight. #}
             
-            {% set zom_gain      = 0.5 %}
+            {% set x_dec         = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+            {% set zom_gain      = [0.95, 1 - (0.5 ** x_dec)] | min %} {# Same per-sample pole over x samples: g = 1-(1-0.5)^x, capped < 1 so the loop never overshoots (pole 1-g stays in [0,1)). #}
             {% set zom           = min(max(zom_state + (zom_gain*p1_power), -max_zom_charge_power), max_zom_discharge_power) %}
             {% set zom_discharge = max(zom, 0) %}
             {% set zom_charge    = min(zom, 0) %}
