@@ -141,6 +141,18 @@ input_number:
     mode: box
     unit_of_measurement: "W"
     icon: mdi:flash
+  therma_v_supervisor_plan_retain_runs:
+    # While the EMHASS plan is not ready (restart, stale plan), the apply automation retains the
+    # current water request for this many MPC runs (15 min each) before falling back to the local
+    # heating curve. A short outage must not rewrite the request with the curve's 25 C floor.
+    name: "Therma V supervisor plan retain runs"
+    min: 0
+    max: 8
+    step: 1
+    initial: 2
+    mode: box
+    unit_of_measurement: "runs"
+    icon: mdi:timer-sync
   therma_v_supervisor_booster_max_temperature:
     name: "Therma V supervisor booster maximum temperature"
     min: 55

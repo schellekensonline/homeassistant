@@ -375,9 +375,10 @@ input_select:
 
   # Decimation factor for the ZoM setpoint updates (2026-12-13): the strategy automation only
   # writes a new setpoint every x-th P1 update and feeds the moving average of the last x P1
-  # samples into the controller; zom_gain is scaled by x so the loop bandwidth is unchanged.
-  # initial "1" is only the first-boot default (every P1 update = old behaviour); restore_state
-  # keeps the chosen value across restarts.
+  # samples into the controller; zom_gain follows 1-0.5^x (capped at 0.95) so the per-sample
+  # pole 1-g is unchanged. Max 3 (every ~15 s): higher factors were not wanted for the Sessy
+  # crash test. initial "1" is only the first-boot default (every P1 update = old behaviour);
+  # restore_state keeps the chosen value across restarts.
   sessy_zom_decimation_factor:
     name: "Sessy ZoM decimation factor"
     icon: mdi:chart-bell-curve
@@ -386,12 +387,6 @@ input_select:
       - "1"
       - "2"
       - "3"
-      - "4"
-      - "5"
-      - "6"
-      - "8"
-      - "10"
-      - "12"
 
 input_number:
   # Deadband for the EMHASS mode choice (2026-10-04): inside this band around 0 the plan counts as

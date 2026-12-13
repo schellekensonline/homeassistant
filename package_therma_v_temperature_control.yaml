@@ -609,6 +609,27 @@ automation:
                             {{ ((requested_target | float(20) * 2) | round(0) / 2) | round(1) }}
                 else:
                   - stop: "EMHASS space plan has no usable target; retaining request"
+          # Plan not ready (restart, short outage) but the last MPC is recent: retain the current
+          # request. Falling through to the curve here would write its 25 C floor as a heat-demand
+          # pulse; only a longer outage (older than the configured runs) reaches the curve below.
+          - conditions:
+              - condition: template
+                value_template: "{{ states('input_select.therma_v_control_strategy') == 'EMHASS' }}"
+              - condition: template
+                value_template: >-
+                  {% set op = states('sensor.therma_v_operation_mode') | int(-1) %}
+                  {{ (is_state('input_boolean.therma_v_supervisor_space_heat_enabled', 'on') if op == 4
+                      else is_state('input_boolean.therma_v_supervisor_cooling_enabled', 'on') if op == 0
+                      else false) }}
+              - condition: template
+                value_template: "{{ not is_state('binary_sensor.therma_v_heat_plan_ready', 'on') }}"
+              - condition: template
+                value_template: >-
+                  {% set last_mpc = state_attr('input_datetime.emhass_last_mpc', 'timestamp') %}
+                  {% set runs = states('input_number.therma_v_supervisor_plan_retain_runs') | int(2) %}
+                  {{ last_mpc is not none and (now().timestamp() - last_mpc) <= runs * 900 }}
+            sequence:
+              - stop: "EMHASS plan not ready within retain window; retaining current water target"
           # Heat: the curve is the water request. Heating-curve is the curve alone, Room control (P)
           # adds the room term - the curve sensor already carries both, so the hysteresis against the
           # live request is all that is left here.
