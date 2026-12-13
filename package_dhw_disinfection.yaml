@@ -23,6 +23,13 @@ input_datetime:
     name: "DHW next disinfection"
     has_date: true
     has_time: true
+  # Start of the cheap block behind the anchor. EMHASS consumes only the anchor (hold start);
+  # the local Manual/Heuristic run path triggers on the block start so its preheat still rides
+  # the whole cheap block instead of only its tail.
+  dhw_disinfection_block_start:
+    name: "DHW disinfection block start"
+    has_date: true
+    has_time: true
   dhw_disinfection_window_start:
     name: "DHW disinfection window start"
     has_date: false
@@ -256,10 +263,13 @@ template:
 
 automation:
   # Decide whether a cycle is required and select a future cheap block. In Manual/Heuristic the
-  # local run automation consumes that block; in EMHASS the payload uses its start for the 62 C
-  # minimum in the heat topology and the supervisor consumes the same timestamp. The
-  # hourly retry repairs the old one-shot-at-00:15 weakness when price data or the macro is
-  # temporarily unavailable. A missed cycle leaves due=true and is retried; it is not an error.
+  # local run automation consumes that block; in EMHASS the payload uses the block's end minus
+  # the hold minutes as the anchor for the soft desired temperatures and the supervisor consumes
+  # the same timestamp. The block spans the cheapest 4 hours so the hold can complete inside it
+  # and the climb still rides cheap quarters. The hourly retry repairs the old one-shot-at-00:15
+  # weakness when price data or the macro is temporarily unavailable. A missed cycle leaves
+  # due=true and is retried; it is not an error. The anchor freezes once set: it is only replaced
+  # by a strictly earlier anchor, or released after it has passed.
   - id: dhw_disinfection_planning_auto
     alias: "DHW disinfection planning auto"
     description: "Marks disinfection due and selects a future run outside EMHASS"
@@ -307,13 +317,22 @@ automation:
                attr_all='prices',
                time_key='time',
                value_key='price',
-               hours=3,
+               hours=4,
                look_ahead=true,
                include_today=true,
                include_tomorrow=false,
                start=allowed_start,
                end=window_end) }}
         {% endif %}
+      # Anchor the payload's hold steps to the block's end minus the hold minutes, so the
+      # 62 C climb rides the cheap quarters and the hold lands inside the block. The 4 below
+      # must match hours=4 in cheapest_hours_start above.
+      disinfection_run_anchor: >-
+        {% set block_start = cheapest_hours_start | as_datetime %}
+        {% set hold_h =
+             states('input_number.dhw_disinfection_hold_minutes') | float(45) / 60 %}
+        {{ (block_start + timedelta(hours=4 - hold_h)).strftime('%Y-%m-%d %H:%M:%S')
+           if block_start is not none else none }}
     actions:
       - if:
           - condition: template
@@ -329,15 +348,26 @@ automation:
                 value_template: >-
                   {% set requested =
                        state_attr('input_datetime.dhw_disinfection_cycle_requested_at', 'timestamp') %}
+                  {% set anchor = disinfection_run_anchor | as_datetime %}
+                  {% set current =
+                       state_attr('input_datetime.dhw_next_disinfection', 'timestamp') %}
                   {{ (requested is none
                       or now().timestamp() - requested
                           >= (states('input_number.dhw_disinfection_retry_delay_hours') | float(3)) * 3600)
-                     and cheapest_hours_start | as_datetime is not none
-                     and (cheapest_hours_start | as_datetime) > now() }}
+                     and anchor is not none
+                     and anchor > now()
+                     and (current is none
+                          or current <= now().timestamp()
+                          or anchor.timestamp() < current) }}
             then:
               - action: input_datetime.set_datetime
                 target:
                   entity_id: input_datetime.dhw_next_disinfection
+                data:
+                  datetime: "{{ disinfection_run_anchor }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.dhw_disinfection_block_start
                 data:
                   datetime: "{{ cheapest_hours_start }}"
 
@@ -351,7 +381,10 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: time
-        at: input_datetime.dhw_next_disinfection
+        # Local Manual/Heuristic path: preheat from the block start so the climb and hold fit
+        # inside the cheap block. EMHASS owns its own execution and never reaches this
+        # automation (strategy condition below).
+        at: input_datetime.dhw_disinfection_block_start
     conditions:
       - condition: state
         entity_id: input_boolean.dhw_disinfection_due

@@ -128,8 +128,10 @@ script:
           # heating and cooling stores. The two HP flows share one mutually exclusive actuator
           # group; the booster is independent. Disabled flows are parked without losses.
           #
-          # A due disinfection forces the planned hold block to 62 C, while EMHASS may preheat
-          # earlier. Readiness, not current relay state, keeps a flow enabled in the plan.
+          # A due disinfection makes the tank wanted at 62 C across its hold steps as a priced
+          # shortfall (soft, never a hard floor) and unlocks the booster from lead hours before
+          # the hold, so EMHASS picks the cheapest climb. Readiness, not current relay state,
+          # keeps a flow enabled in the plan.
           # Convert the controller's heating curve to EMHASS's outdoor-temperature convention.
           # House thermal mass is explicit; losses combine envelope UA and ventilation.
           # The battery limits mirror the Sessy strategy helpers on every plan.
@@ -279,6 +281,10 @@ script:
             {% set disinfection_due = is_state('input_boolean.dhw_disinfection_due', 'on') %}
             {% set disinfection_start =
                  state_attr('input_datetime.dhw_next_disinfection', 'timestamp') %}
+            {# Same lead the supervisor uses for its prepare window: the booster unlock and the
+               climb may start this many hours before the hold. #}
+            {% set disinfection_lead_hours =
+                 states('input_number.dhw_disinfection_min_lead_hours') | float(5) %}
             {% set hold_minutes = states('input_number.dhw_disinfection_hold_minutes') | float(45) %}
             {% set hold_steps = max(2, (hold_minutes / 15) | round(0, 'ceil') | int) %}
             {% set pump_mode = states('climate.therma_v_heating_cooling') %}
@@ -381,25 +387,33 @@ script:
             {% set mins = namespace(list=[]) %}
             {% set maxes = namespace(list=[]) %}
             {% set booster_costs = namespace(list=[]) %}
+            {% set dhw_desired = namespace(list=[]) %}
             {% for i in range(n) %}
               {% set step_ts = quarter_start_ts + i * 900 %}
-              {# DHW planner owns the start time; force 62 C only across its hold steps. #}
+              {# The hold steps carry the soft 62 C want; from lead hours before the hold the
+                 booster is tariff-priced and the tank may climb past the HP ceiling, so the
+                 cheapest quarters in that span do the climb. #}
               {% set in_disinfection_hold =
                    hp_dhw and disinfection_due and disinfection_start is not none
                    and step_ts >= disinfection_start
                    and step_ts < disinfection_start + hold_steps * 900 %}
-              {% set mins.list = mins.list
-                   + ([62.0] if in_disinfection_hold else [dhw_min if hp_dhw else dhw_now]) %}
+              {% set in_disinfection_prepare =
+                   hp_dhw and disinfection_due and disinfection_start is not none
+                   and step_ts >= disinfection_start - disinfection_lead_hours * 3600
+                   and step_ts < disinfection_start + hold_steps * 900 %}
+              {% set mins.list = mins.list + [dhw_min if hp_dhw else dhw_now] %}
               {# A disabled booster is discouraged by its tariff. Once enabled, its real tariff is
                  used because it is the final thermal fallback before abandoning the thermal model.
                  The source stays physically available at its real ceiling; the +10 tariff gate is
                  the sole preference against a normal positive-price booster run. #}
-              {% set booster_allowed = hp_dhw and (in_disinfection_hold or incl_rounded[i] < 0) %}
+              {% set booster_allowed = hp_dhw and (in_disinfection_prepare or incl_rounded[i] < 0) %}
               {% set maxes.list = maxes.list
                    + ([dhw_boost_max if (booster_available and booster_allowed) else dhw_hp_max]
                       if hp_dhw else [dhw_now]) %}
               {% set booster_costs.list = booster_costs.list
                    + [incl_rounded[i] if booster_available else incl_rounded[i] + 10.0] %}
+              {% set dhw_desired.list = dhw_desired.list
+                   + ([62.0] if in_disinfection_hold else [none]) %}
             {% endfor %}
             {% set dhw_minima = mins.list %}
             {% set dhw_maxima = maxes.list %}
@@ -501,7 +515,16 @@ script:
                    "thermal_loss": {{ state_attr(ba,'dhw_thermal_loss_kw') | float(0.10) if hp_dhw else 0.0 }},
                    "start_temperature": {{ dhw_now }},
                    "min_temperature": {{ dhw_minima | to_json }},
-                   "max_temperature": {{ dhw_maxima | to_json }}},
+                   "max_temperature": {{ dhw_maxima | to_json }}
+                   {# Soft hygiene want: only present when a disinfection is due. The hold steps
+                      get a 62 C desired priced per degree via penalty_factor; everything else
+                      stays null so the MPC is free outside the hygiene window. The booster
+                      ceiling is the only route above the HP's 55 C, so the overshoot must match
+                      the booster's max temperature. #}
+                   {% if hp_dhw and disinfection_due and disinfection_start is not none %},
+                   "desired_temperatures": {{ dhw_desired.list | to_json }},
+                   "overshoot_temperature": {{ dhw_boost_max }},
+                   "penalty_factor": 10{% endif %}},
                   {"id": "house", "thermal_mass": {{ house_mass }},
                    "loss_coefficient": {{ loss_coefficient if hp_space else 0.0 }},
                    "thermal_inertia": {{ tau if hp_space else 0.0 }},

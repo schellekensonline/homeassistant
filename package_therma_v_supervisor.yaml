@@ -56,6 +56,10 @@ input_boolean:
     name: "Therma V supervisor space start pending"
     icon: mdi:timer-sand
     # No initial: keep a scheduled start committed across a Home Assistant restart.
+  therma_v_supervisor_dhw_start_pending:
+    name: "Therma V supervisor DHW start pending"
+    icon: mdi:timer-sand
+    # No initial: keep a requested DHW start committed across a Home Assistant restart.
 
 input_datetime:
   therma_v_supervisor_mode_since:
@@ -96,6 +100,14 @@ input_datetime:
     has_time: true
   therma_v_supervisor_dhw_minimum_run_until:
     name: "Therma V DHW minimum run until"
+    has_date: true
+    has_time: true
+  therma_v_supervisor_dhw_start_pending_since:
+    name: "Therma V DHW start pending since"
+    has_date: true
+    has_time: true
+  therma_v_supervisor_dhw_start_deadline:
+    name: "Therma V DHW start deadline"
     has_date: true
     has_time: true
 
@@ -151,11 +163,22 @@ input_number:
     name: "Therma V DHW useful-start margin"
     min: 0
     max: 3
-    step: 0.5
-    initial: 0.5
+    step: 0.1
+    # 1.0 K sits above the +/-0.6 K tank temperature noise that made the useful-start
+    # check flap and repeatedly cancel the elevated start request.
+    initial: 1.0
     mode: box
     unit_of_measurement: "K"
     icon: mdi:thermometer-check
+  therma_v_supervisor_dhw_start_wait_minutes:
+    name: "Therma V DHW start request wait"
+    min: 15
+    max: 240
+    step: 15
+    initial: 120
+    mode: box
+    unit_of_measurement: "min"
+    icon: mdi:timer
   therma_v_supervisor_dhw_run_target:
     name: "Therma V DHW active run target"
     min: 40
@@ -600,11 +623,15 @@ template:
           {% set run_target =
                states('input_number.therma_v_supervisor_dhw_run_target') | float(plan_target) %}
           {% set start_margin =
-               states('input_number.therma_v_supervisor_dhw_start_margin') | float(0.5) %}
+               states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) %}
           {% set start_useful =
                plan_start_at not in [none, '']
                and temp <= plan_start + start_margin
                and temp <= plan_target - start_margin %}
+          {# The start-request latch keeps the elevated request standing while the unit works
+             through its own DHW decision cycle; start_useful alone flaps with the tank noise. #}
+          {% set start_pending =
+               is_state('input_boolean.therma_v_supervisor_dhw_start_pending', 'on') %}
           {# Stay at the modeled HP ceiling; 65 C is the hardware limit and can engage the booster. #}
           {% set start_assist = 55.0 %}
           {% set next_ts = state_attr('input_datetime.dhw_next_disinfection', 'timestamp') %}
@@ -636,10 +663,10 @@ template:
           {{ normal | round(1) }}
           {% elif prepare and hp > threshold %}
           {{ 53.0 if dhw_started else
-             (start_assist if start_useful else normal) | round(1) }}
+             (start_assist if (start_useful or start_pending) else normal) | round(1) }}
           {% elif hp > threshold %}
           {{ run_target if dhw_started else
-             (start_assist if start_useful else normal) | round(1) }}
+             (start_assist if (start_useful or start_pending) else normal) | round(1) }}
           {% elif minimum_hold %}
           {{ run_target | round(1) }}
           {% elif recovery %}
@@ -675,11 +702,13 @@ template:
             {% set plan_start_at =
                  state_attr('sensor.therma_v_dhw_planned_run_start', 'start_at') %}
             {% set start_margin =
-                 states('input_number.therma_v_supervisor_dhw_start_margin') | float(0.5) %}
+                 states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) %}
             {% set start_useful =
                  plan_start_at not in [none, '']
                  and temp <= plan_start + start_margin
                  and temp <= plan_target - start_margin %}
+            {% set start_pending =
+                 is_state('input_boolean.therma_v_supervisor_dhw_start_pending', 'on') %}
             {% set next_ts = state_attr('input_datetime.dhw_next_disinfection', 'timestamp') %}
             {% set lead_hours = states('input_number.dhw_disinfection_min_lead_hours') | float(5) %}
             {% set hold_minutes = states('input_number.dhw_disinfection_hold_minutes') | float(45) %}
@@ -709,9 +738,9 @@ template:
             {% elif not fresh %}
             fallback
             {% elif prepare and hp > threshold %}
-            {{ 'prepare' if dhw_started else ('prepare start' if start_useful else 'plan satisfied') }}
+            {{ 'prepare' if dhw_started else ('prepare start' if (start_useful or start_pending) else 'plan satisfied') }}
             {% elif hp > threshold %}
-            {{ 'force' if dhw_started else ('force start' if start_useful else 'plan satisfied') }}
+            {{ 'force' if dhw_started else ('force start' if (start_useful or start_pending) else 'plan satisfied') }}
             {% elif minimum_hold %}
             minimum run
             {% elif recovery %}
@@ -856,9 +885,11 @@ template:
           {% set plan_start =
                states('sensor.therma_v_dhw_planned_run_start') | float(plan_target) %}
           {% set start_margin =
-               states('input_number.therma_v_supervisor_dhw_start_margin') | float(0.5) %}
+               states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) %}
           {% set start_useful =
                temp <= plan_start + start_margin and temp <= plan_target - start_margin %}
+          {% set start_pending =
+               is_state('input_boolean.therma_v_supervisor_dhw_start_pending', 'on') %}
           {% set dhw_started =
                is_state('binary_sensor.therma_v_dhw_heating_state', 'on')
                and is_state('binary_sensor.therma_v_compressor_state', 'on') %}
@@ -889,9 +920,9 @@ template:
           {% elif booster > threshold %}
           DHW + booster
           {% elif prepare and hp > threshold %}
-          {{ 'DHW prepare' if dhw_started or start_useful else 'DHW plan satisfied' }}
+          {{ 'DHW prepare' if dhw_started or start_useful or start_pending else 'DHW plan satisfied' }}
           {% elif hp > threshold %}
-          {{ 'DHW force' if dhw_started or start_useful else 'DHW plan satisfied' }}
+          {{ 'DHW force' if dhw_started or start_useful or start_pending else 'DHW plan satisfied' }}
           {% elif minimum_hold %}
           DHW minimum run
           {% elif is_state('input_boolean.therma_v_supervisor_dhw_recovery', 'on') %}
@@ -916,6 +947,12 @@ template:
             {{ state_attr('input_datetime.therma_v_supervisor_space_start_pending_since', 'timestamp') }}
           space_start_deadline: >-
             {{ state_attr('input_datetime.therma_v_supervisor_space_start_deadline', 'timestamp') }}
+          dhw_start_pending: >-
+            {{ is_state('input_boolean.therma_v_supervisor_dhw_start_pending', 'on') }}
+          dhw_start_pending_since: >-
+            {{ state_attr('input_datetime.therma_v_supervisor_dhw_start_pending_since', 'timestamp') }}
+          dhw_start_deadline: >-
+            {{ state_attr('input_datetime.therma_v_supervisor_dhw_start_deadline', 'timestamp') }}
           dhw_plan_power: "{{ states('sensor.p_deferrable0') | float(0) }}"
           booster_plan_power: "{{ states('sensor.p_deferrable2') | float(0) }}"
           dhw_temperature: "{{ states('sensor.therma_v_dhw_temperature') | float(0) }}"
@@ -1652,6 +1689,127 @@ automation:
                 data:
                   timestamp: "{{ now().timestamp() }}"
 
+  # DHW start-request latch: mirrors the space latch. A fresh plan quarter that wants HP-DHW
+  # holds the elevated start request standing until the physical DHW run starts, the plan
+  # withdraws, or the deadline passes. The unit's own DHW hysteresis and priority decide when
+  # to act; the latch only keeps the request alive long enough for that decision moment.
+  - id: therma_v_supervisor_dhw_start_pending_update
+    alias: "Therma V supervisor DHW start pending update"
+    description: "Keeps an accepted DHW start request standing until the DHW run starts or times out"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.p_deferrable0
+          - sensor.therma_v_dhw_temperature
+          - binary_sensor.therma_v_dhw_heating_state
+          - binary_sensor.therma_v_compressor_state
+          - binary_sensor.emhass_forecast_fresh
+          - input_datetime.emhass_last_mpc
+          - input_select.therma_v_control_strategy
+          - input_boolean.therma_v_supervisor_dhw_enabled
+          - input_boolean.dhw_disinfection_stopping
+          - input_boolean.dhw_disinfection_stop_failed
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ has_value('sensor.p_deferrable0')
+             and has_value('sensor.therma_v_dhw_temperature')
+             and has_value('binary_sensor.therma_v_dhw_heating_state')
+             and has_value('binary_sensor.emhass_forecast_fresh')
+             and has_value('input_boolean.therma_v_supervisor_dhw_start_pending')
+             and has_value('input_datetime.therma_v_supervisor_dhw_start_deadline')
+             and has_value('input_number.therma_v_supervisor_dhw_start_wait_minutes') }}
+    actions:
+      - variables:
+          hp_power: "{{ states('sensor.p_deferrable0') | float(0) }}"
+          threshold: "{{ states('input_number.therma_v_supervisor_power_threshold') | float(100) }}"
+          temp: "{{ states('sensor.therma_v_dhw_temperature') | float(0) }}"
+          plan_target: >-
+            {{ state_attr('sensor.therma_v_dhw_planned_run_start', 'target_temperature')
+               | float(states('input_number.therma_v_dhw_target_request') | float(50)) }}
+          start_margin: >-
+            {{ states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) }}
+          dhw_started: >-
+            {{ is_state('binary_sensor.therma_v_dhw_heating_state', 'on')
+               and is_state('binary_sensor.therma_v_compressor_state', 'on') }}
+          fresh: >-
+            {{ is_state('binary_sensor.emhass_forecast_fresh', 'on')
+               and state_attr('input_datetime.emhass_last_mpc', 'timestamp') is not none
+               and state_attr('input_datetime.therma_v_supervisor_mode_since', 'timestamp') is not none
+               and (state_attr('input_datetime.emhass_last_mpc', 'timestamp') | float(0))
+                   >= (state_attr('input_datetime.therma_v_supervisor_mode_since', 'timestamp') | float(0)) }}
+          stopping: "{{ is_state('input_boolean.dhw_disinfection_stopping', 'on') }}"
+          stop_failed: "{{ is_state('input_boolean.dhw_disinfection_stop_failed', 'on') }}"
+          pending: "{{ is_state('input_boolean.therma_v_supervisor_dhw_start_pending', 'on') }}"
+          pending_since: >-
+            {{ state_attr('input_datetime.therma_v_supervisor_dhw_start_pending_since', 'timestamp') }}
+          deadline: >-
+            {{ state_attr('input_datetime.therma_v_supervisor_dhw_start_deadline', 'timestamp') }}
+          wait_minutes: >-
+            {{ states('input_number.therma_v_supervisor_dhw_start_wait_minutes') | float(120) }}
+          allowed: >-
+            {{ is_state('input_select.therma_v_control_strategy', 'EMHASS')
+               and is_state('input_boolean.therma_v_supervisor_dhw_enabled', 'on')
+               and (fresh | bool)
+               and not (stopping | bool)
+               and not (stop_failed | bool) }}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not (allowed | bool) or (dhw_started | bool) }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.therma_v_supervisor_dhw_start_pending
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.therma_v_supervisor_dhw_start_deadline
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ (hp_power | float(0)) > (threshold | float(100))
+                     and not (pending | bool)
+                     and (temp | float(0)) <= (plan_target | float(0)) - (start_margin | float(0))
+                     and (pending_since is none
+                          or now().timestamp() >= (pending_since | float(0))
+                             + (wait_minutes | float(120)) * 60) }}
+            sequence:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.therma_v_supervisor_dhw_start_pending_since
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.therma_v_supervisor_dhw_start_deadline
+                data:
+                  timestamp: "{{ now().timestamp() + (wait_minutes | float(120)) * 60 }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.therma_v_supervisor_dhw_start_pending
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ (pending | bool) and deadline is not none
+                     and now().timestamp() >= (deadline | float(0)) }}
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.therma_v_supervisor_dhw_start_pending
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.therma_v_supervisor_dhw_start_pending_since
+                data:
+                  timestamp: "{{ now().timestamp() }}"
+
   # A physical compressor start arms a service-specific minimum run. Zero minutes disables it.
   # The timestamp is persisted, so a Home Assistant restart does not erase an in-flight hold.
   - id: therma_v_supervisor_space_minimum_run_start
@@ -1841,7 +1999,7 @@ automation:
           plan_target: >-
             {{ state_attr('sensor.therma_v_dhw_planned_run_start', 'target_temperature')
                | float(normal_target) }}
-          start_margin: "{{ states('input_number.therma_v_supervisor_dhw_start_margin') | float(0.5) }}"
+          start_margin: "{{ states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) }}"
           dhw_started: >-
             {{ is_state('binary_sensor.therma_v_dhw_heating_state', 'on')
                and is_state('binary_sensor.therma_v_compressor_state', 'on') }}
@@ -2037,7 +2195,7 @@ automation:
           plan_target: >-
             {{ state_attr('sensor.therma_v_dhw_planned_run_start', 'target_temperature')
                | float(normal) }}
-          start_margin: "{{ states('input_number.therma_v_supervisor_dhw_start_margin') | float(0.5) }}"
+          start_margin: "{{ states('input_number.therma_v_supervisor_dhw_start_margin') | float(1.0) }}"
           hp_power: "{{ states('sensor.p_deferrable0') | float(0) }}"
           threshold: "{{ states('input_number.therma_v_supervisor_power_threshold') | float(100) }}"
           run_active: "{{ is_state('binary_sensor.therma_v_dhw_run_active', 'on') }}"
