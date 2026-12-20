@@ -39,7 +39,7 @@ input_datetime:
     name: "DHW disinfection window end"
     has_date: false
     has_time: true
-    initial: "12:00" # Initial value only; change it with a service or dashboard tile.
+    initial: "13:00" # Initial value only; change it with a service or dashboard tile.
   dhw_disinfection_started:
     name: "DHW disinfection started"
     has_date: true
