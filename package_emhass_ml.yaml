@@ -35,6 +35,23 @@ rest_command:
        "historic_days_to_retrieve": {{ states('input_number.emhass_ml_days_to_retrieve') | int(14) }},
        "perform_backtest": true}
 
+  # Tune the fitted load model: bayesian hyperparameter optimization (optuna via skforecast)
+  # with the last split_date_delta of history as the validation window. Requires a fitted
+  # model (run emhass_fit_load_model first); the tuned model overwrites load_forecast_mlf.pkl.
+  # Ten trials take minutes, hence the generous timeout; run deliberately - concurrent EMHASS
+  # actions can be refused (429) while a tune runs, which skips MPC ticks on the HA side.
+  emhass_tune_load_model:
+    url: "http://localhost:5000/action/forecast-model-tune"
+    method: POST
+    timeout: 900
+    headers:
+      Authorization: !env_var EMHASS_BEARER
+    content_type: "application/json"
+    payload: >-
+      {"model_type": "load_forecast",
+       "split_date_delta": "48h",
+       "n_trials": 10}
+
   # Publish the fitted machine-learning load forecast next to the live one, so the two can be
   # scored against the same measured quarters (agent-files/tools/emhass-forecast-score.py).
   # EMHASS writes it to sensor.p_load_forecast_custom_model. This only publishes: it never
