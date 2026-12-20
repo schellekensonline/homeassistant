@@ -1,13 +1,12 @@
 # EMHASS package: the machine-learning load forecast (split out of package_emhass.yaml on
-# 2026-10-07). The weekly model fit, the hourly publish of its prediction, the ramp that grows
-# the training window and the helper that sizes it. The planner itself keeps using
-# load_forecast_method; this file only trains and publishes for measurement.
+# 2026-10-07). The weekly model fit, the tune, the hourly publish of its prediction, the ramp
+# that grows the training window and the helper that sizes it. The planner runs
+# load_forecast_method: mlforecaster (live config), so the model this file fits and tunes is
+# the forecast the planner actually uses; naive is not a reference (Jan, 2026-12-20).
 input_number:
   # Training window for the ML load model: how many days of history EMHASS retrieves when
-  # the weekly fit runs. Ramp it up as the clean history grows (7 -> 14 -> 30 -> 60). The
-  # official comparison against naive/typical (POST /action/forecast-calibration) needs at
-  # least 60 usable days and opens around 2026-10-28, because
-  # sensor.emhass_house_power_no_def_loads only has history since 2026-08-29.
+  # the weekly fit (and a tune) runs. Ramp it up as the clean history grows (7 -> 14 -> 30 ->
+  # 60); 60 is the recorder maximum and the ramp automation below grows it automatically.
   emhass_ml_days_to_retrieve:
     name: "EMHASS ML days to retrieve"
     icon: mdi:calendar-range
@@ -67,16 +66,16 @@ rest_command:
       {"model_type": "load_forecast", "model_predict_publish": true}
 
 automation:
-# Weekly ML training, so the model keeps up with the growing history. This only trains and
-# overwrites load_forecast_mlf.pkl; the planner runs load_forecast_method: mlforecaster as the
-# measured trial since 2026-09-26 (naive is the reference it has to beat) until
-# forecast-calibration or our own scoring settles it.
+# Weekly ML training, so the model keeps up with the growing history. This trains and
+# overwrites load_forecast_mlf.pkl, the model the planner uses via load_forecast_method:
+# mlforecaster (Jan, 2026-12-20: naive is not a reference or fallback; improving this model
+# is the open task, see agent-files/notes_dockers_hass_emhass.md).
   - id: emhass_weekly_machine_learning_training_auto
     alias: "EMHASS weekly Machine Learning training auto"
     description: >-
       Retrains the load forecast model weekly on Home Assistant history, over the window in
       input_number.emhass_ml_days_to_retrieve. The R2 score of the fit lands in EMHASS's own
-      action log; the live forecast method is unchanged.
+      action log; the planner keeps using this model via load_forecast_method: mlforecaster.
     mode: single
     trigger:
       - platform: time
@@ -97,20 +96,22 @@ automation:
             EMHASS: weekly ML load model fit ran over
             {{ states('input_number.emhass_ml_days_to_retrieve') }} days of history
             (HTTP {{ fit_response.status | default('no answer') }}). Check the R2 score in
-            docker/appdata/emhass/data/action_logs.txt before switching
-            load_forecast_method to mlforecaster.
+            docker/appdata/emhass/data/action_logs.txt to track forecast quality (open task:
+            train and tune the mlforecaster).
           level: info
           logger: emhass.ml
 
   # Publish the machine-learning load forecast hourly (rest_command.emhass_predict_load_model),
-  # so that it can be scored against the live naive forecast and the real load on the same
-  # quarters before we switch the planner over. Nothing acts on
-  # sensor.p_load_forecast_custom_model; it only exists to be measured.
+  # so forecast quality can be tracked against the measured load on the same quarters
+  # (agent-files/tools/emhass-forecast-score.py). The planner uses the same model file via
+  # load_forecast_method: mlforecaster; nothing acts on sensor.p_load_forecast_custom_model
+  # itself - it only exists to be measured.
   - id: emhass_publish_ml_load_forecast_auto
     alias: "EMHASS publish ML load forecast auto"
     description: >-
-      Refreshes sensor.p_load_forecast_custom_model with the fitted mlforecaster prediction so
-      that it can be compared with the naive forecast that the planner actually uses.
+      Refreshes sensor.p_load_forecast_custom_model with the mlforecaster prediction so
+      forecast quality can be tracked against the measured load; the planner uses this same
+      model via load_forecast_method: mlforecaster.
     mode: single
     trigger:
       - platform: time_pattern
