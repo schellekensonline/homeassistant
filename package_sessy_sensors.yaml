@@ -420,6 +420,19 @@ template:
     variables:
       sessy: "{{ state_attr('sensor.sessy_power_status_data', 'sessy') | default({}, true) }}"
       grid: "{{ state_attr('sensor.sessy_power_status_data', 'grid') | default({}, true) }}"
+    binary_sensor:
+      # battery_dead true means the BMS is hung (Jan, 2026-12-20); the restart automation
+      # in package_sessy_commands.yaml keys on this. Older firmware returned the string
+      # "TODO" for operating_state, so only a mapping with an explicit flag counts.
+      - name: "Sessy battery dead"
+        unique_id: sessy_battery_dead
+        device_class: problem
+        state: >-
+          {% set operating = sessy.get('operating_state') %}
+          {{ operating.get('battery_dead', false) | bool if operating is mapping else false }}
+        availability: >-
+          {{ sessy.get('operating_state') is mapping
+             and sessy.get('operating_state').get('battery_dead') is not none }}
     sensor:
       - name: "Sessy Battery State of Charge"
         unique_id: sessy_battery_state_of_charge

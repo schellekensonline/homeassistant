@@ -58,6 +58,15 @@ rest_command:
             ]
           }  | to_json }}
 
+  # Workaround for the BMS error state until a structural ESW update lands (Jan, 2026-12-20):
+  # a system restart is the only known way to keep the Sessy running.
+  sessy_system_restart:
+    url: "http://{{host}}/api/v1/system/restart"
+    method: POST
+    headers:
+      authorization: "Basic {{auth | base64_encode }}"
+    timeout: 30
+
 script:
   sessy_set_strategy:
     sequence:
@@ -113,6 +122,12 @@ input_number:
     step: 100
     unit_of_measurement: W
     mode: box
+
+input_datetime:
+  sessy_last_system_restart:
+    name: "Sessy last system restart"
+    has_date: true
+    has_time: true
 
 automation:
   - id: sessy_set_power_auto
@@ -189,3 +204,40 @@ automation:
                   entity_id: input_number.sessy_power_setpoint
                 data:
                   value: 0
+
+  - id: sessy_periodic_system_restart
+    alias: "Sessy periodic system restart"
+    description: >-
+      Restarts the Sessy only when its BMS hangs (battery_dead in the v2 power
+      status), as a workaround until a structural ESW update lands
+      (Jan, 2026-12-20). The 5-minute heartbeat is a backstop for the state
+      trigger; the cooldown caps restarts at one an hour so a restart that does
+      not clear the hang cannot loop.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.sessy_battery_dead
+        to: "on"
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - condition: template
+        value_template: "{{ is_state('binary_sensor.sessy_battery_dead', 'on') }}"
+      - condition: template
+        value_template: >-
+          {% set last = states('input_datetime.sessy_last_system_restart') %}
+          {{ last in ['unknown', 'unavailable', 'none', '']
+             or as_timestamp(last) < now().timestamp() - 3600 }}
+    actions:
+      # The device may reboot before answering, so a timeout here is expected and
+      # must not surface as an automation error.
+      - action: rest_command.sessy_system_restart
+        data:
+          host: !secret sessy_url
+          auth: !secret sessy_auth
+        continue_on_error: true
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.sessy_last_system_restart
+        data:
+          timestamp: "{{ now().timestamp() }}"
