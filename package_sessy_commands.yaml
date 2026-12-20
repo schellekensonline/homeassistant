@@ -212,7 +212,8 @@ automation:
       status), as a workaround until a structural ESW update lands
       (Jan, 2026-12-20). The 5-minute heartbeat is a backstop for the state
       trigger; the cooldown caps restarts at one an hour so a restart that does
-      not clear the hang cannot loop.
+      not clear the hang cannot loop. Every restart is reported by notification
+      so the workaround frequency is visible since the ESW update.
     mode: single
     triggers:
       - trigger: state
@@ -241,3 +242,25 @@ automation:
           entity_id: input_datetime.sessy_last_system_restart
         data:
           timestamp: "{{ now().timestamp() }}"
+      # Monitoring since the ESW update: each workaround restart is reported, so
+      # the notification frequency shows whether the new firmware fixed the hang.
+      - action: persistent_notification.create
+        data:
+          title: "Sessy BMS vastgelopen"
+          notification_id: sessy_bms_restart
+          message: >-
+            De BMS van de Sessy hing (battery_dead) om {{ now().strftime('%d-%m %H:%M') }};
+            er is een systeem-restart gestuurd. Firmware:
+            {{ states('sensor.sessy_firmware') }}.
+      - action: notify.mobile_app_iphone_jan
+        data:
+          title: "Sessy BMS vastgelopen"
+          message: >-
+            BMS hing om {{ now().strftime('%H:%M') }}, restart gestuurd
+            (firmware {{ states('sensor.sessy_firmware') }})
+      - action: logbook.log
+        data:
+          name: Sessy
+          message: >-
+            BMS hang (battery_dead); system restart sent, firmware
+            {{ states('sensor.sessy_firmware') }}
