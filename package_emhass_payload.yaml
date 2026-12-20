@@ -178,12 +178,19 @@ script:
             {% set battery_available =
                  states('sensor.sessy_grid_total_power') is not none
                  and states('sensor.sessy_grid_total_power') | is_number %}
+            {# The plan only steers the battery while the API control strategy is EMHASS. In
+               Heuristic/Off the maxima go to zero so P_batt stays 0 in the plan; set_use_battery
+               keeps the telemetry-only gate so the P_batt column still publishes (0.19.0 fails
+               the whole publish with 400 when set_use_battery is false). #}
+            {% set battery_in_plan =
+                 battery_available
+                 and is_state('input_select.sessy_auto_api_control_strategy', 'EMHASS') %}
             {% set battery_charge_max =
                  states('input_number.sessy_api_strategy_max_charge_power') | int(6000)
-                 if battery_available else 0 %}
+                 if battery_in_plan else 0 %}
             {% set battery_discharge_max =
                  states('input_number.sessy_api_strategy_max_discharge_power') | int(3000)
-                 if battery_available else 0 %}
+                 if battery_in_plan else 0 %}
             {% if send_thermal %}
             {# Pass the same 15-minute outdoor forecast to EMHASS and the HA Q calculation. #}
             {% set weather_content = weather_response.content
