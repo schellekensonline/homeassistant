@@ -326,12 +326,15 @@ automation:
         {% endif %}
       # Anchor the payload's hold steps to the block's end minus the hold minutes, so the
       # 62 C climb rides the cheap quarters and the hold lands inside the block. The 4 below
-      # must match hours=4 in cheapest_hours_start above.
+      # must match hours=4 in cheapest_hours_start above. Keep the UTC offset (isoformat, not
+      # strftime): the condition compares this anchor with the aware now(), and a naive
+      # datetime raises TypeError there. as_local normalises macro output to aware local time.
       disinfection_run_anchor: >-
-        {% set block_start = cheapest_hours_start | as_datetime %}
+        {% set block_start = cheapest_hours_start | as_datetime(none) %}
+        {% set block_start = block_start | as_local if block_start is not none else none %}
         {% set hold_h =
              states('input_number.dhw_disinfection_hold_minutes') | float(45) / 60 %}
-        {{ (block_start + timedelta(hours=4 - hold_h)).strftime('%Y-%m-%d %H:%M:%S')
+        {{ (block_start + timedelta(hours=4 - hold_h)).isoformat(sep=' ')
            if block_start is not none else none }}
     actions:
       - if:
@@ -348,7 +351,7 @@ automation:
                 value_template: >-
                   {% set requested =
                        state_attr('input_datetime.dhw_disinfection_cycle_requested_at', 'timestamp') %}
-                  {% set anchor = disinfection_run_anchor | as_datetime %}
+                  {% set anchor = disinfection_run_anchor | as_datetime(none) %}
                   {% set current =
                        state_attr('input_datetime.dhw_next_disinfection', 'timestamp') %}
                   {{ (requested is none
