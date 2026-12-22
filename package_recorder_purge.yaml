@@ -34,8 +34,8 @@ automation:
             - sensor.sessy_power_status_data
             - sensor.sessy_zom_input_power
             - sensor.sessy_active_strategy
-            - sensor.sessy_firmware_version
-            - sensor.sessy_software_version
+            - sensor.sessy_firmware
+            - sensor.sessy_software
             # EMHASS publish + Sessy script/automation state spam
             - sensor.emhass_house_power_no_def_loads
             - script.sessy_set_power_distributed
