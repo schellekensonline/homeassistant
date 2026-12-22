@@ -21,6 +21,7 @@ automation:
     mode: single
     trigger:
       - platform: homeassistant
+        event: start
       - platform: time
         at: "03:30:00"
     action:
