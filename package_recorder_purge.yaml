@@ -1,0 +1,56 @@
+# Recorder purge for chatty low-value entities (2026-12-23).
+#
+# Why: the global purge_keep_days stays at 60 because EMHASS needs 60 days of load history
+# (forecast-calibration refuses below 60 days). The entities below only need their latest state
+# and their long-term statistics (which purge_entities does not touch), so their raw state history
+# is ballast that dominates the states/state_attributes tables. Purging them at 14 days shrinks
+# their steady-state; the energy dashboard is unaffected because it sums the statistics table.
+# NOT in this list: the load/forecast sensors EMHASS scores and trains on (60 days needed).
+#
+# Runs daily at 03:30 and once at startup, so a restart never leaves a purge gap. Interrupting a
+# purge is safe: it commits in batches, so an interrupted run simply finishes on the next run.
+
+automation:
+  - id: recorder_purge_chatty_entities_auto
+    alias: "Recorder purge chatty entities auto"
+    description: >-
+      Purges recorder state history older than 14 days for chatty low-value entities
+      (Sessy JSON-blob REST sensors, EMHASS house-power publish, Sessy set-power script and
+      strategy automation, heat-pump meter phases, P1 meter, cost sensor). The global 60-day
+      window for EMHASS and the dashboards is untouched; long-term statistics are kept.
+    mode: single
+    trigger:
+      - platform: homeassistant
+      - platform: time
+        at: "03:30:00"
+    action:
+      - action: recorder.purge_entities
+        data:
+          keep_days: 14
+          entity_id:
+            # Sessy REST sensors with full JSON bodies as attributes
+            - sensor.sessy_eol_ns_data
+            - sensor.sessy_power_status_data
+            - sensor.sessy_zom_input_power
+            - sensor.sessy_active_strategy
+            - sensor.sessy_firmware_version
+            - sensor.sessy_software_version
+            # EMHASS publish + Sessy script/automation state spam
+            - sensor.emhass_house_power_no_def_loads
+            - script.sessy_set_power_distributed
+            - automation.sessy_api_strategy_auto
+            # Heat-pump kWh meter (energy dashboard reads its statistics, not raw states)
+            - sensor.kwh_meter_heat_pump_active_power
+            - sensor.kwh_meter_heat_pump_active_power_l1
+            - sensor.kwh_meter_heat_pump_active_power_l2
+            - sensor.kwh_meter_heat_pump_active_power_l3
+            # P1 meter power/current
+            - sensor.p1_meter_3c39e72e6af0_active_power
+            - sensor.p1_meter_3c39e72e6af0_active_current_l1
+            - sensor.p1_meter_3c39e72e6af0_active_current_l2
+            - sensor.p1_meter_3c39e72e6af0_active_current_l3
+            - sensor.p1_meter_active_power_filtered
+            # Cost sensor (no state_class, never in statistics)
+            - sensor.electric_power_cost_per_hour_excluding_tax
+            # Heat plan processed power (only current state is read by the supervisor)
+            - sensor.therma_v_heat_plan_processed_power

@@ -57,6 +57,7 @@ homeassistant:
 
 # Packages with bundles for automations
   packages:
+    recorder_purge_pack:                !include package_recorder_purge.yaml
     dhw_circulation_pack:               !include package_dhw_circulation.yaml
     dhw_booster_pack:                   !include package_dhw_booster.yaml
     dhw_disinfection_pack:              !include package_dhw_disinfection.yaml
