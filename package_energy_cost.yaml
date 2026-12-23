@@ -27,7 +27,7 @@ input_number:
     unit_of_measurement: "€"
   electric_energy_selling_fee_ex:
     name: "Electric energy selling fee ex. VAT"
-    min: 0
+    min: -100
     max: 100 # Deliberately high ceiling so it never limits a valid tariff value.
     step: 0.00001
     initial: 0.0165
