@@ -9,12 +9,20 @@ input_datetime:
     has_time: true
 
 input_number:
-  electric_energy_tax_ex:
-    name: "Electric energy tax ex. VAT"
+  electric_energy_buying_tax_ex:
+    name: "Electric energy buying tax ex. VAT"
     min: 0
     max: 100 # Deliberately high ceiling so it never limits a valid tariff value.
     step: 0.00001
     initial: 0.09161
+    mode: box
+    unit_of_measurement: "€"
+  electric_energy_selling_tax_ex:
+    name: "Electric energy selling tax ex. VAT"
+    min: -100
+    max: 100 # Deliberately high ceiling so it never limits a valid tariff value.
+    step: 0.00001
+    initial: 0
     mode: box
     unit_of_measurement: "€"
   electric_energy_purchasing_fee_ex:
@@ -51,9 +59,9 @@ input_number:
 template:
   - sensor:
       # Both prices start from the same raw Nord Pool series and then apply only their own
-      # fees and VAT. Neither direction is derived from the other direction's final price.
-      #   buying  = (Nord Pool + purchasing fee + energy tax) * (1 + buying VAT)
-      #   selling = (Nord Pool + selling fee) * (1 + selling VAT)
+      # fees, tax and VAT. Neither direction is derived from the other direction's final price.
+      #   buying  = (Nord Pool + purchasing fee + buying tax) * (1 + buying VAT)
+      #   selling = (Nord Pool + selling fee + selling tax) * (1 + selling VAT)
       - name: "Electricity buying price"
         unique_id: electricity_buying_price
         unit_of_measurement: "€/kWh"
@@ -62,13 +70,13 @@ template:
         state: >
           {% set raw        = states('sensor.electricity_nord_pool_price') | float(0) %}
           {% set buy_fee    = states('input_number.electric_energy_purchasing_fee_ex') | float(0) %}
-          {% set energy_tax = states('input_number.electric_energy_tax_ex') | float(0) %}
+          {% set energy_tax = states('input_number.electric_energy_buying_tax_ex') | float(0) %}
           {% set VAT        = states('input_number.electric_energy_buying_vat') | float(0.21) %}
           {{ ((raw + buy_fee + energy_tax) * (1 + VAT)) | round(2, default=0) }}
         attributes:
           prices: >
             {% set buy_fee    = states('input_number.electric_energy_purchasing_fee_ex') | float(0) %}
-            {% set energy_tax = states('input_number.electric_energy_tax_ex') | float(0) %}
+            {% set energy_tax = states('input_number.electric_energy_buying_tax_ex') | float(0) %}
             {% set VAT        = states('input_number.electric_energy_buying_vat') | float(0.21) %}
             {% set raw_prices = state_attr('sensor.electricity_nord_pool_price', 'prices') | default([], true) %}
             {% set ns = namespace(list=[]) %}
@@ -81,7 +89,7 @@ template:
             {% endfor %}
             {{ ns.list }}
 
-      # Selling price: what a kWh exported to the grid earns. No energy tax applies here.
+      # Selling price: what a kWh exported to the grid earns.
       - name: "Electricity selling price"
         unique_id: electricity_selling_price
         unit_of_measurement: "€/kWh"
@@ -90,18 +98,20 @@ template:
         state: >
           {% set raw      = states('sensor.electricity_nord_pool_price') | float(0) %}
           {% set sell_fee = states('input_number.electric_energy_selling_fee_ex') | float(0) %}
+          {% set sell_tax = states('input_number.electric_energy_selling_tax_ex') | float(0) %}
           {% set VAT      = states('input_number.electric_energy_selling_vat') | float(0.00) %}
-          {{ ((raw + sell_fee) * (1 + VAT)) | round(2) }}
+          {{ ((raw + sell_fee + sell_tax) * (1 + VAT)) | round(2) }}
         attributes:
           prices: >
             {% set sell_fee   = states('input_number.electric_energy_selling_fee_ex') | float(0) %}
+            {% set sell_tax   = states('input_number.electric_energy_selling_tax_ex') | float(0) %}
             {% set VAT        = states('input_number.electric_energy_selling_vat') | float(0.00) %}
             {% set raw_prices = state_attr('sensor.electricity_nord_pool_price', 'prices') | default([], true) %}
             {% set ns = namespace(list=[]) %}
             {% for entry in raw_prices %}
             {%   set time  = entry.get('time') if entry is mapping else none %}
             {%   if time is not none %}
-            {%     set price = ((entry.get('price') | float(0) + sell_fee) * (1 + VAT)) | round(4) %}
+            {%     set price = ((entry.get('price') | float(0) + sell_fee + sell_tax) * (1 + VAT)) | round(4) %}
             {%     set ns.list = ns.list + [{'time': time, 'price': price}] %}
             {%   endif %}
             {% endfor %}
