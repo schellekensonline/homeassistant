@@ -166,6 +166,38 @@ template:
             {% set cost_buy = states('sensor.electricity_buying_price') | float(0) %}
             {% set cost_sell = states('sensor.electricity_selling_price') | float(0) %}
             {{ power/1000*cost_buy if power > 0 else power/1000*cost_sell }}
+      # Profit per hour in EUR/h including tax: export income minus import cost, i.e. the negated
+      # cost per hour. Positive means the grid flow earns money, negative means it costs money.
+      - name: "Electric power profit per hour including tax"
+        unique_id: electric_power_profit_per_hour_including_tax
+        state_class: measurement
+        unit_of_measurement: "€/h"
+        availability: >
+          {% set power      = states('sensor.p1_meter_3c39e72e6af0_active_power') | float("unknown") %}
+          {% set cost_buy    = states('sensor.electricity_buying_price') | float("unknown") %}
+          {% set cost_sell    = states('sensor.electricity_selling_price') | float("unknown") %}
+          {{ power|is_number and cost_buy|is_number and cost_sell|is_number}}
+        state: >
+            {% set power   = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
+            {% set cost_buy = states('sensor.electricity_buying_price') | float(0) %}
+            {% set cost_sell = states('sensor.electricity_selling_price') | float(0) %}
+            {{ -(power/1000*cost_buy) if power > 0 else -(power/1000*cost_sell) }}
+
+      # Realized profit today (state) next to EMHASS's planned profit: the MPC horizon value and
+      # the day-ahead plan value. EMHASS publishes both itself at runtime; the plan values are
+      # promises over their horizon, not earnings.
+      - name: "Energy profit overview"
+        unique_id: energy_profit_overview
+        device_class: monetary
+        unit_of_measurement: "€"
+        # HA sanitizes the utility_meter key "todays_..." to the entity id "today_s_...".
+        availability: "{{ states('sensor.today_s_energy_profit_including_tax') | is_number }}"
+        state: "{{ states('sensor.today_s_energy_profit_including_tax') | float(0) | round(2) }}"
+        attributes:
+          realized_total: "{{ states('sensor.energy_profit_including_tax') }}"
+          plan_profit_mpc: "{{ states('sensor.total_cost_fun_value') }}"
+          plan_profit_dayahead: "{{ states('sensor.dayahead_total_cost_fun_value') }}"
+
       # Cost per hour in EUR/h excluding tax
       - name: "Electric power cost per hour excluding tax"
         unique_id: electric_power_cost_per_hour_excluding_tax
@@ -336,6 +368,14 @@ sensor:
     method: left
     unit_time: h
     round: 2
+  # Integrating the EUR/h profit gives EUR (Riemann sum); negative cost per hour is export income.
+  - platform: integration
+    name: "Energy profit including tax"
+    unique_id: energy_profit_including_tax
+    source: sensor.electric_power_profit_per_hour_including_tax
+    method: left
+    unit_time: h
+    round: 2
   # Difference over the last 24 hours, used by the templates that snapshot at midnight.
   # Utility meters cycle at midnight and cannot be combined reliably with those triggers.
   - platform: statistics
@@ -390,6 +430,11 @@ utility_meter:
     cycle: daily
 #    delta_values: true # input is delta energy
     net_consumption: true #allows negative power
+  todays_energy_profit_including_tax:
+    name: "Today's energy profit including tax"
+    source: sensor.energy_profit_including_tax
+    cycle: daily
+    net_consumption: true #allows negative profit (a cost-making day)
   todays_energy_used_in_home:
     name: "Today's energy used in home"
     source: sensor.electric_energy_used_in_home
