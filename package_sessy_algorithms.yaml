@@ -19,7 +19,7 @@ template:
               nom_power:  "{{ states('input_number.sessy_api_strategy_inverter_nominal_power') | float(1500) | round(0) }}"
               hyst_power: "{{ states('input_number.sessy_api_strategy_inverter_hysteresis_power') | float(250) | round(0) }}"
               num_active: "{{ states('number.sessy_api_strategy_active_inverters') | float(0) | round(0) }}"
-              zom_sat:    "{{ (soc_state >= 98 and zom_state < -0.5*nom_power) or (soc_state <= 2 and zom_state > 0.5*nom_power) }}" 
+              zom_sat:    "{{ (soc_state >= 98 and zom_state < -0.25*nom_power) or (soc_state <= 2 and zom_state > 0.25*nom_power) }}" 
               num_active_next: >-
                 {% if nom_power <= 0 %} {# Prevent division by zero. #}
                   {{ 1 | int(0) }}
