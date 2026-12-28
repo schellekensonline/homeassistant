@@ -670,12 +670,14 @@ automation:
         data:
           timestamp: "{{ now().timestamp() | int }}"
 
-  # One-shot ownership handover shared by the heat pump and Sessy. The ESS mode is reset because
-  # EMHASS assumes nominal heat-pump power; the HP is excluded from ZoM because its actual and
-  # planned power are already represented by EMHASS.
+  # One-shot ownership handover for the heat pump's ESS mode: EMHASS assumes nominal heat-pump
+  # power, so the ESS select is reset to normal when EMHASS takes control. The ZoM heat-pump
+  # exclusion is no longer set here - binary_sensor.sessy_zom_exclude_heat_pump_effective derives it
+  # from the plan (package_sessy_algorithms.yaml, override via
+  # input_select.sessy_zom_exclude_heat_pump_control).
   - id: therma_v_ess_normal_on_emhass_handover
-    alias: "EMHASS handover: ESS normal and heat pump excluded from ZoM"
-    description: "Initializes ESS and ZoM ownership when EMHASS takes control"
+    alias: "EMHASS handover: ESS normal"
+    description: "Resets the heat pump ESS mode to normal when EMHASS takes control"
     mode: single
     max_exceeded: silent
     triggers:
@@ -688,40 +690,19 @@ automation:
       - condition: state
         entity_id: input_select.therma_v_control_strategy
         state: "EMHASS"
-      # Do not keep rewriting either helper after the one-shot handover has completed.
-      - condition: or
-        conditions:
-          - condition: template
-            value_template: >-
-              {% set options = state_attr('input_select.therma_v_ess_select', 'options')
-                               | default([], true) %}
-              {{ options | length > 2
-                 and states('input_select.therma_v_ess_select') != options[2] }}
-          - condition: state
-            entity_id: input_boolean.sessy_zom_exclude_heat_pump
-            state: "off"
+      # Do not rewrite the ESS helper after the one-shot handover has completed.
+      - condition: template
+        value_template: >-
+          {% set options = state_attr('input_select.therma_v_ess_select', 'options')
+                           | default([], true) %}
+          {{ options | length > 2
+             and states('input_select.therma_v_ess_select') != options[2] }}
     actions:
-      - if:
-          - condition: template
-            value_template: >-
-              {% set options = state_attr('input_select.therma_v_ess_select', 'options')
-                               | default([], true) %}
-              {{ options | length > 2
-                 and states('input_select.therma_v_ess_select') != options[2] }}
-        then:
-          - action: input_select.select_option
-            target:
-              entity_id: input_select.therma_v_ess_select
-            data:
-              option: '{{ state_attr("input_select.therma_v_ess_select", "options")[2] }}'
-      - if:
-          - condition: state
-            entity_id: input_boolean.sessy_zom_exclude_heat_pump
-            state: "off"
-        then:
-          - action: input_boolean.turn_on
-            target:
-              entity_id: input_boolean.sessy_zom_exclude_heat_pump
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.therma_v_ess_select
+        data:
+          option: '{{ state_attr("input_select.therma_v_ess_select", "options")[2] }}'
 
   - id: emhass_cache_last_valid_inputs
     alias: "EMHASS cache last valid payload inputs"

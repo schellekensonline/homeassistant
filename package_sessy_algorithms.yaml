@@ -264,16 +264,19 @@ template:
             {{ soc_target | round(1) }}
               
 
-  # ZoM input power: the P1 meter minus the heat pump when the switch is on (2026-10-05).
-  # The switch has one meaning - "the heat pump is EMHASS's" - and gates both this measured side and
-  # the plan side in `sessy_api_control_mode_auto`. Triggered on P1 so the value is sampled on the
-  # P1 clock (P1 already contains the HP, so a HP change moves P1); the HP meter is only a
-  # correction and falls back to 0 when it is unknown/unavailable. Attributes are diagnostics only.
+  # ZoM input power: the P1 meter minus the heat pump while the effective exclude state is on.
+  # That state is derived from the plan (binary_sensor.sessy_zom_exclude_heat_pump_effective) and
+  # gates both this measured side and the plan side in `sessy_api_control_mode_auto`. Triggered on
+  # P1 so the value is sampled on the P1 clock (P1 already contains the HP, so a HP change moves
+  # P1); the HP meter is only a correction. Same HP source as the EMHASS load sensor
+  # (sensor.therma_v_electric_power) so both domains subtract the same number; while the exclude
+  # state is on, an unknown HP reading makes the sensor unavailable instead of silently treating
+  # the HP as 0. Attributes are diagnostics only.
   - trigger:
       - trigger: state
         entity_id: sensor.p1_meter_3c39e72e6af0_active_power
       - trigger: state
-        entity_id: input_boolean.sessy_zom_exclude_heat_pump
+        entity_id: binary_sensor.sessy_zom_exclude_heat_pump_effective
       - trigger: homeassistant
         event: start
     sensor:
@@ -282,30 +285,34 @@ template:
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement
+        availability: >-
+          {{ not is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on')
+             or (states('sensor.therma_v_electric_power') | is_number) }}
         state: >-
           {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
-          {% set hp = states('sensor.kwh_meter_heat_pump_active_power') | float(0) %}
-          {% if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') %}
+          {% set hp = states('sensor.therma_v_electric_power') | float(0) %}
+          {% if is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') %}
             {{ p1 - hp }}
           {% else %}
             {{ p1 }}
           {% endif %}
         attributes:
           p1_power: "{{ states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) }}"
-          heat_pump_power: "{{ states('sensor.kwh_meter_heat_pump_active_power') | float(0) }}"
-          excluded: "{{ is_state('input_boolean.sessy_zom_exclude_heat_pump','on') }}"
-          fallback: "{{ not (states('sensor.kwh_meter_heat_pump_active_power') | is_number) }}"
+          heat_pump_power: "{{ states('sensor.therma_v_electric_power') | float(0) }}"
+          excluded: "{{ is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') }}"
+          fallback: "{{ not (states('sensor.therma_v_electric_power') | is_number) }}"
 
   # Moving average of the ZoM input over the last x P1 samples (x = decimation factor), plus a
   # sample counter. `sessy_api_strategy_auto` only acts when count wraps to 0, so the setpoint is
   # written every x-th P1 update while the controller sees the averaged input. The attributes read
   # this sensor's own previous render (standard ringbuffer pattern); the buffer is re-capped when
-  # x changes, and at x=1 the MA is just the latest sample.
+  # x changes, and at x=1 the MA is just the latest sample. When the effective exclude state flips,
+  # the buffer starts fresh so the MA never mixes P1 and P1-HP samples.
   - trigger:
       - trigger: state
         entity_id: sensor.p1_meter_3c39e72e6af0_active_power
       - trigger: state
-        entity_id: input_boolean.sessy_zom_exclude_heat_pump
+        entity_id: binary_sensor.sessy_zom_exclude_heat_pump_effective
       - trigger: homeassistant
         event: start
     sensor:
@@ -314,35 +321,96 @@ template:
         unit_of_measurement: "W"
         device_class: power
         state_class: measurement
+        availability: >-
+          {{ not is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on')
+             or (states('sensor.therma_v_electric_power') | is_number) }}
         state: >-
           {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+          {% set eff = is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') %}
           {% set samples = state_attr('sensor.sessy_zom_input_power_ma','samples') | default([], true) %}
+          {% set prev_eff = state_attr('sensor.sessy_zom_input_power_ma','excluded') == 'on' %}
           {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
-          {% set hp = states('sensor.kwh_meter_heat_pump_active_power') | float(0) %}
-          {% set raw = (p1 - hp) if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') else p1 %}
-          {% set buf = (samples + [raw])[-x:] %}
+          {% set hp = states('sensor.therma_v_electric_power') | float(0) %}
+          {% set raw = (p1 - hp) if eff else p1 %}
+          {% set buf = [raw] if eff != prev_eff else (samples + [raw])[-x:] %}
           {{ (buf | sum / buf | length) | round(1) }}
         attributes:
           samples: >-
             {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
+            {% set eff = is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') %}
             {% set samples = state_attr('sensor.sessy_zom_input_power_ma','samples') | default([], true) %}
+            {% set prev_eff = state_attr('sensor.sessy_zom_input_power_ma','excluded') == 'on' %}
             {% set p1 = states('sensor.p1_meter_3c39e72e6af0_active_power') | float(0) %}
-            {% set hp = states('sensor.kwh_meter_heat_pump_active_power') | float(0) %}
-            {% set raw = (p1 - hp) if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') else p1 %}
-            {{ (samples + [raw])[-x:] }}
+            {% set hp = states('sensor.therma_v_electric_power') | float(0) %}
+            {% set raw = (p1 - hp) if eff else p1 %}
+            {{ [raw] if eff != prev_eff else (samples + [raw])[-x:] }}
+          excluded: >-
+            {{ 'on' if is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on')
+               else 'off' }}
           count: >-
             {% set x = states('input_select.sessy_zom_decimation_factor') | int(1) %}
             {% set c = state_attr('sensor.sessy_zom_input_power_ma','count') | default(0, true) | int %}
             {{ (c + 1) % x }}
 
-input_boolean:
-  # One switch for "the heat pump belongs to EMHASS" (2026-10-05): gates the measured side
-  # (ZoM sees P1 minus the HP) and the plan side (the mode logic reads p_grid_forecast minus the HP
-  # deferrables). Off = today's behaviour. Starts off until the HP actually follows EMHASS.
-  sessy_zom_exclude_heat_pump:
-    name: "Sessy ZoM exclude heat pump"
-    icon: mdi:heat-pump
-    # initial: false
+  # Effective "the heat pump belongs to EMHASS" state (2026-12-28), derived from the plan instead of
+  # a manual season switch. On when the plan schedules HP power in the current quarter or within the
+  # two-hour lookahead, or when the plan gives the battery an explicit sell/buy floor; off when
+  # the plan is idle or wants the battery to compensate the HP through ZoM itself. Decided on plan
+  # signals only, never on measured P1 - the EMHASS load sensor already contains the battery term,
+  # so a P1-driven switch would feed back into the next plan. A stale plan forces the state off.
+  # The override select (below) wins over the auto logic.
+  - binary_sensor:
+      - name: "Sessy ZoM exclude heat pump effective"
+        unique_id: sessy_zom_exclude_heat_pump_effective
+        # delay_on rides out meter noise at a block start; delay_off is deliberately short
+        # (5 min): plan-driven changes come at most every 15 min (MPC cadence) and the two-hour
+        # lookahead already bridges block gaps, so a long delay_off would only keep the exclude
+        # on through the physical minimum-run tail of a ~20 min DHW run - exactly the draw ZoM
+        # should take over.
+        delay_on: "00:01:00"
+        delay_off: "00:05:00"
+        state: >-
+          {% set override = states('input_select.sessy_zom_exclude_heat_pump_control') %}
+          {% if override == 'Aan' %}
+            true
+          {% elif override == 'Uit' %}
+            false
+          {% else %}
+            {% set band  = states('input_number.sessy_emhass_mode_deadband') | float(250) %}
+            {% set fresh = is_state('binary_sensor.emhass_forecast_fresh', 'on') %}
+            {% set batt  = states('sensor.p_batt_forecast') | float(0) %}
+            {% set def0  = states('sensor.p_deferrable0') | float(0) %}
+            {% set def1  = states('sensor.p_deferrable1') | float(0) %}
+            {% set def2  = states('sensor.p_deferrable2') | float(0) %}
+            {% set hp_now = def0 + def1 + def2 %}
+            {# Non-HP plan domain, the same grid signal the mode automation classifies on,
+               corrected for HP power running outside the plan: the plan only knows the HP
+               through the deferrables, so an unplanned draw (start assist, disinfection,
+               Heuristic) would otherwise read as export/import that is not really there and
+               force a wrong sell/buy. The HP meter carries no battery term, so unlike P1 it
+               is safe to use here; unknown HP power falls back to 0 = plan-only behaviour. #}
+            {% set grid  = states('sensor.p_grid_forecast') | float(0) - def0 - def1 %}
+            {% set hp_actual = states('sensor.therma_v_electric_power') | float(0) %}
+            {% set unplanned_hp = [hp_actual - def0 - def1, 0] | max %}
+            {% set grid_eff = grid + unplanned_hp %}
+            {% set sell  = batt > band and grid_eff < -band %}
+            {% set buy   = batt < -band and grid_eff > band %}
+            {% set ns = namespace(hp_soon=false) %}
+            {% if fresh %}
+              {% for eid in ['sensor.p_deferrable0', 'sensor.p_deferrable1',
+                             'sensor.p_deferrable2'] %}
+                {% for entry in state_attr(eid, 'deferrables_schedule') or [] %}
+                  {% if entry.date is defined
+                     and as_datetime(entry.date) > now()
+                     and as_datetime(entry.date) <= now() + timedelta(hours=2)
+                     and entry[eid | replace('sensor.', '')] | float(0) > 100 %}
+                    {% set ns.hp_soon = true %}
+                  {% endif %}
+                {% endfor %}
+              {% endfor %}
+            {% endif %}
+            {{ fresh and (hp_now > 100 or ns.hp_soon or sell or buy) }}
+          {% endif %}
 
 input_select:
   # Who picks the API strategy automatically (2026-10-04, replaces
@@ -387,6 +455,19 @@ input_select:
       - "1"
       - "2"
       - "3"
+
+  # How the effective HP-exclude state (binary_sensor.sessy_zom_exclude_heat_pump_effective) is
+  # chosen (2026-12-28): Auto derives it from the EMHASS plan - on when the plan schedules HP power
+  # or gives the battery an explicit sell/buy floor, off when the plan is idle or wants ZoM to
+  # compensate the HP. Aan/Uit force the state for a season or debugging.
+  sessy_zom_exclude_heat_pump_control:
+    name: "Sessy ZoM exclude heat pump control"
+    icon: mdi:heat-pump
+    initial: "Auto"
+    options:
+      - "Auto"
+      - "Aan"
+      - "Uit"
 
 input_number:
   # Deadband for the EMHASS mode choice (2026-10-04): inside this band around 0 the plan counts as
@@ -883,7 +964,11 @@ automation:
         entity_id: input_number.sessy_zom_power_floor
         id: "floor"
       - trigger: state
-        entity_id: input_boolean.sessy_zom_exclude_heat_pump
+        entity_id: binary_sensor.sessy_zom_exclude_heat_pump_effective
+      # The sell/buy classification now also reads the actual HP power, so re-run when it moves:
+      # an unplanned DHW start can turn a planned export into an import within one quarter.
+      - trigger: state
+        entity_id: sensor.therma_v_electric_power
     actions:
       - variables:
           mode: "{{ states('input_select.sessy_auto_api_control_strategy') }}"
@@ -891,16 +976,24 @@ automation:
           fresh: "{{ is_state('binary_sensor.emhass_forecast_fresh','on') }}"
           band: "{{ states('input_number.sessy_emhass_mode_deadband') | float(250) }}"
           batt: "{{ states('sensor.p_batt_forecast') | float(0) }}"
-          # Plan grid in the non-heat-pump domain when the exclude switch is on (2026-10-05):
+          # Plan grid in the non-heat-pump domain while the effective exclude state is on:
           # the three deferrables are the heat pump loads, so removing them lets the same sell/buy
           # cases read the plan's intent correctly - a planned HP-covering discharge then becomes
           # Support with floor = p_batt instead of falling into else/floor 0. Gated by the same
-          # switch as the measured side, so "off" is exactly today's behaviour.
+          # derived state as the measured side (binary_sensor.sessy_zom_exclude_heat_pump_effective).
+          # Corrected for HP power running outside the plan (unplanned DHW start, disinfection,
+          # Heuristic): the plan only knows the HP through the deferrables, so without this an
+          # unplanned draw would read as export/import that is not really there and force a wrong
+          # floor. The HP meter carries no battery term, so unlike P1 it is safe to use; unknown
+          # HP power falls back to 0 = plan-only behaviour. Same formula as the effective sensor.
           grid: >-
             {% set hp = (states('sensor.p_deferrable0') | float(0)
                          + states('sensor.p_deferrable1') | float(0))
-                        if is_state('input_boolean.sessy_zom_exclude_heat_pump','on') else 0 %}
-            {{ (states('sensor.p_grid_forecast') | float(0)) - hp }}
+                        if is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') else 0 %}
+            {% set hp_actual = states('sensor.therma_v_electric_power') | float(0) %}
+            {% set unplanned_hp = [hp_actual - states('sensor.p_deferrable0') | float(0)
+                                   - states('sensor.p_deferrable1') | float(0), 0] | max %}
+            {{ (states('sensor.p_grid_forecast') | float(0)) - hp + unplanned_hp }}
           sell: "{{ batt > band and grid < -band }}"
           buy: "{{ batt < -band and grid > band }}"
       # Handover when the dropdown changes.
