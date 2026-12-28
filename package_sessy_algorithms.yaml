@@ -352,23 +352,27 @@ template:
             {% set c = state_attr('sensor.sessy_zom_input_power_ma','count') | default(0, true) | int %}
             {{ (c + 1) % x }}
 
-  # Effective "the heat pump belongs to EMHASS" state (2026-12-28), derived from the plan instead of
-  # a manual season switch. On when the plan schedules HP power in the current quarter or within the
-  # two-hour lookahead, or when the plan gives the battery an explicit sell/buy floor; off when
-  # the plan is idle or wants the battery to compensate the HP through ZoM itself. Decided on plan
+  # Effective "the heat pump belongs to EMHASS" state (2026-12-28, full-coverage rule added by Jan
+  # the same day), derived from the plan instead of a manual season switch. OFF when the plan wants
+  # full coverage - net plan grid inside the deadband while the battery discharges above it - so the
+  # ZoM input is the raw P1 and the integral controller follows the actual load including HP
+  # variation, keeping the grid at 0. ON when the plan schedules HP power in the current quarter or
+  # the two-hour lookahead without full coverage (the grid then supplies the HP), or when the plan
+  # gives the battery an explicit sell/buy floor (net grid beyond the deadband). Decided on plan
   # signals only, never on measured P1 - the EMHASS load sensor already contains the battery term,
   # so a P1-driven switch would feed back into the next plan. A stale plan forces the state off.
   # The override select (below) wins over the auto logic.
   - binary_sensor:
       - name: "Sessy ZoM exclude heat pump effective"
         unique_id: sessy_zom_exclude_heat_pump_effective
-        # delay_on rides out meter noise at a block start; delay_off is deliberately short
-        # (5 min): plan-driven changes come at most every 15 min (MPC cadence) and the two-hour
-        # lookahead already bridges block gaps, so a long delay_off would only keep the exclude
-        # on through the physical minimum-run tail of a ~20 min DHW run - exactly the draw ZoM
-        # should take over.
+        # delay_on rides out meter noise at a block start; delay_off is short (1 min, Jan
+        # 2026-12-28): plan-driven changes come at most every 15 min (MPC cadence) and the
+        # two-hour lookahead already bridges block gaps, so a long delay_off would only keep
+        # the exclude on through the physical minimum-run tail of a ~20 min DHW run - exactly
+        # the draw ZoM should take over. All inputs are plan-side, so 1 min still filters
+        # sub-minute flaps without delaying the domain takeover.
         delay_on: "00:01:00"
-        delay_off: "00:05:00"
+        delay_off: "00:01:00"
         state: >-
           {% set override = states('input_select.sessy_zom_exclude_heat_pump_control') %}
           {% if override == 'Aan' %}
@@ -379,22 +383,21 @@ template:
             {% set band  = states('input_number.sessy_emhass_mode_deadband') | float(250) %}
             {% set fresh = is_state('binary_sensor.emhass_forecast_fresh', 'on') %}
             {% set batt  = states('sensor.p_batt_forecast') | float(0) %}
+            {% set grid  = states('sensor.p_grid_forecast') | float(0) %}
             {% set def0  = states('sensor.p_deferrable0') | float(0) %}
             {% set def1  = states('sensor.p_deferrable1') | float(0) %}
             {% set def2  = states('sensor.p_deferrable2') | float(0) %}
             {% set hp_now = def0 + def1 + def2 %}
-            {# Non-HP plan domain, the same grid signal the mode automation classifies on,
-               corrected for HP power running outside the plan: the plan only knows the HP
-               through the deferrables, so an unplanned draw (start assist, disinfection,
-               Heuristic) would otherwise read as export/import that is not really there and
-               force a wrong sell/buy. The HP meter carries no battery term, so unlike P1 it
-               is safe to use here; unknown HP power falls back to 0 = plan-only behaviour. #}
-            {% set grid  = states('sensor.p_grid_forecast') | float(0) - def0 - def1 %}
-            {% set hp_actual = states('sensor.therma_v_electric_power') | float(0) %}
-            {% set unplanned_hp = [hp_actual - def0 - def1, 0] | max %}
-            {% set grid_eff = grid + unplanned_hp %}
-            {% set sell  = batt > band and grid_eff < -band %}
-            {% set buy   = batt < -band and grid_eff > band %}
+            {# Full coverage (Jan, 2026-12-28): the plan wants the battery to compensate all own
+               consumption including the HP, with the net plan grid inside the deadband. Then the
+               exclude is OFF, the ZoM input is the raw P1 and the integral controller follows the
+               actual load - HP variation above or below plan included - so the grid stays at 0.
+               Sell/buy classify on the same net plan grid as the mode automation: only a net
+               planned export/import beyond the deadband is an extra sell/buy that keeps the
+               exclude ON and the floor mechanism. #}
+            {% set full_coverage = fresh and (grid | abs) <= band and batt > band %}
+            {% set sell  = batt > band and grid < -band %}
+            {% set buy   = batt < -band and grid > band %}
             {% set ns = namespace(hp_soon=false) %}
             {% if fresh %}
               {% for eid in ['sensor.p_deferrable0', 'sensor.p_deferrable1',
@@ -409,7 +412,11 @@ template:
                 {% endfor %}
               {% endfor %}
             {% endif %}
-            {{ fresh and (hp_now > 100 or ns.hp_soon or sell or buy) }}
+            {% if full_coverage %}
+              false
+            {% else %}
+              {{ fresh and (hp_now > 100 or ns.hp_soon or sell or buy) }}
+            {% endif %}
           {% endif %}
 
 input_select:
@@ -457,9 +464,10 @@ input_select:
       - "3"
 
   # How the effective HP-exclude state (binary_sensor.sessy_zom_exclude_heat_pump_effective) is
-  # chosen (2026-12-28): Auto derives it from the EMHASS plan - on when the plan schedules HP power
-  # or gives the battery an explicit sell/buy floor, off when the plan is idle or wants ZoM to
-  # compensate the HP. Aan/Uit force the state for a season or debugging.
+  # chosen (2026-12-28, full-coverage rule by Jan): Auto derives it from the EMHASS plan - off when
+  # the plan wants full coverage (net grid inside the deadband, battery discharging above it), so
+  # pure ZoM on the raw P1 compensates house + HP including HP variation; on when the plan schedules
+  # HP power without full coverage or gives an explicit sell/buy floor. Aan/Uit force the state.
   sessy_zom_exclude_heat_pump_control:
     name: "Sessy ZoM exclude heat pump control"
     icon: mdi:heat-pump
@@ -965,10 +973,6 @@ automation:
         id: "floor"
       - trigger: state
         entity_id: binary_sensor.sessy_zom_exclude_heat_pump_effective
-      # The sell/buy classification now also reads the actual HP power, so re-run when it moves:
-      # an unplanned DHW start can turn a planned export into an import within one quarter.
-      - trigger: state
-        entity_id: sensor.therma_v_electric_power
     actions:
       - variables:
           mode: "{{ states('input_select.sessy_auto_api_control_strategy') }}"
@@ -976,24 +980,13 @@ automation:
           fresh: "{{ is_state('binary_sensor.emhass_forecast_fresh','on') }}"
           band: "{{ states('input_number.sessy_emhass_mode_deadband') | float(250) }}"
           batt: "{{ states('sensor.p_batt_forecast') | float(0) }}"
-          # Plan grid in the non-heat-pump domain while the effective exclude state is on:
-          # the three deferrables are the heat pump loads, so removing them lets the same sell/buy
-          # cases read the plan's intent correctly - a planned HP-covering discharge then becomes
-          # Support with floor = p_batt instead of falling into else/floor 0. Gated by the same
-          # derived state as the measured side (binary_sensor.sessy_zom_exclude_heat_pump_effective).
-          # Corrected for HP power running outside the plan (unplanned DHW start, disinfection,
-          # Heuristic): the plan only knows the HP through the deferrables, so without this an
-          # unplanned draw would read as export/import that is not really there and force a wrong
-          # floor. The HP meter carries no battery term, so unlike P1 it is safe to use; unknown
-          # HP power falls back to 0 = plan-only behaviour. Same formula as the effective sensor.
-          grid: >-
-            {% set hp = (states('sensor.p_deferrable0') | float(0)
-                         + states('sensor.p_deferrable1') | float(0))
-                        if is_state('binary_sensor.sessy_zom_exclude_heat_pump_effective','on') else 0 %}
-            {% set hp_actual = states('sensor.therma_v_electric_power') | float(0) %}
-            {% set unplanned_hp = [hp_actual - states('sensor.p_deferrable0') | float(0)
-                                   - states('sensor.p_deferrable1') | float(0), 0] | max %}
-            {{ (states('sensor.p_grid_forecast') | float(0)) - hp + unplanned_hp }}
+          # Net plan grid (Jan, 2026-12-28): sell/buy classify on the plan's own net grid flow,
+          # the same signal as the exclude template. A planned HP-covering discharge with the net
+          # grid inside the deadband is full coverage, not a sell: the exclude template turns the
+          # exclude OFF and this automation falls into else (plain Zero on Meter, floor 0), so the
+          # battery follows the actual load including HP variation. Only a net planned export or
+          # import beyond the deadband keeps the floor mechanism (Support/Charge, floor = p_batt).
+          grid: "{{ states('sensor.p_grid_forecast') | float(0) }}"
           sell: "{{ batt > band and grid < -band }}"
           buy: "{{ batt < -band and grid > band }}"
       # Handover when the dropdown changes.
