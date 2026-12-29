@@ -96,7 +96,6 @@ automation:
         to: "on"
     actions:
       - variables:
-          down_since: "{{ trigger.from_state.last_changed }}"
           minutes: "{{ ((now() - trigger.from_state.last_changed).total_seconds() / 60) | round(0) }}"
       - action: persistent_notification.dismiss
         data:
@@ -107,7 +106,7 @@ automation:
           notification_id: sessy_api_up
           message: >-
             De Sessy antwoordt weer. Storing duurde {{ minutes }} minuten
-            (van {{ down_since.strftime('%d-%m %H:%M') }} tot {{ now().strftime('%d-%m %H:%M') }}).
+            (van {{ (trigger.from_state.last_changed | as_datetime | as_local).strftime('%d-%m %H:%M') }} tot {{ now().strftime('%d-%m %H:%M') }}).
             Firmware nu: {{ states('sensor.sessy_firmware') }} ({{ states('sensor.sessy_software') }}).
       - action: notify.mobile_app_iphone_jan
         data:
@@ -119,7 +118,7 @@ automation:
           name: Sessy
           message: >-
             API back after {{ minutes }} minutes
-            ({{ down_since.strftime('%Y-%m-%d %H:%M') }} .. {{ now().strftime('%Y-%m-%d %H:%M') }}),
+            ({{ (trigger.from_state.last_changed | as_datetime | as_local).strftime('%Y-%m-%d %H:%M') }} .. {{ now().strftime('%Y-%m-%d %H:%M') }}),
             firmware {{ states('sensor.sessy_firmware') }}
 
   - id: sessy_firmware_changed_alert

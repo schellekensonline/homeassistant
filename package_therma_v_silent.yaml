@@ -133,7 +133,6 @@ automation:
     alias: "Therma V Silent ON at startup auto"
     description: "Turns silent mode on after compressor startup, then restores the requested state"
     mode: restart
-    max_exceeded: silent
     triggers:
       # Compressor running comes from the Hz register (5 s) instead of the 30 s discrete state
       # (2026-10-10); idle reads 1 Hz, so the threshold is > 1.

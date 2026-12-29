@@ -1408,7 +1408,6 @@ automation:
     alias: "Therma V supervisor space run started update"
     description: "Records the start of each continuous space heating/cooling compressor run"
     mode: restart
-    max_exceeded: silent
     triggers:
       - trigger: state
         entity_id: binary_sensor.therma_v_hvac_run_active
@@ -1435,7 +1434,6 @@ automation:
     alias: "Therma V supervisor DHW run started update"
     description: "Records the start of each continuous HP-to-DHW compressor run"
     mode: restart
-    max_exceeded: silent
     triggers:
       - trigger: state
         entity_id: binary_sensor.therma_v_hp_dhw_run_active
@@ -1828,7 +1826,6 @@ automation:
     alias: "Therma V supervisor space minimum run start"
     description: "Arms the configurable minimum run for a space-heating/cooling compressor cycle"
     mode: restart
-    max_exceeded: silent
     triggers:
       - trigger: state
         entity_id: binary_sensor.therma_v_hvac_run_active
@@ -1861,7 +1858,6 @@ automation:
     alias: "Therma V supervisor DHW minimum run start"
     description: "Arms the configurable minimum run when the compressor starts a DHW cycle"
     mode: restart
-    max_exceeded: silent
     triggers:
       - trigger: state
         entity_id:
@@ -1937,7 +1933,6 @@ automation:
     alias: "Therma V supervisor DHW apply"
     description: "Runs the DHW heat-pump flow and external booster from a fresh EMHASS plan"
     mode: restart
-    max_exceeded: silent
     triggers:
       - trigger: state
         entity_id:
