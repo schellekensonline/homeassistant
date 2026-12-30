@@ -14,12 +14,19 @@ template:
           - variables:
               decay:      "{{ 1-5/(30*60) }}" # 5s update, 30min decay --> b~1-Ts/tau
               soc_state: "{{ states('sensor.sessy_battery_state_of_charge') | float(50) | round(0) }}"
+              soc_upper: 98
+              soc_lower: 2
               zom_state:  "{{ states('number.sessy_api_strategy_zom_state') | float(0) | round(0) }}"
               peak_state: "{{ states('number.sessy_api_strategy_zom_peak_state') | float(0) | round(2) }}"
               nom_power:  "{{ states('input_number.sessy_api_strategy_inverter_nominal_power') | float(1500) | round(0) }}"
               hyst_power: "{{ states('input_number.sessy_api_strategy_inverter_hysteresis_power') | float(250) | round(0) }}"
               num_active: "{{ states('number.sessy_api_strategy_active_inverters') | float(0) | round(0) }}"
-              zom_sat:    "{{ (soc_state >= 98 and zom_state < -0.5*nom_power) or (soc_state <= 2 and zom_state > 0.5*nom_power) }}" 
+              # At a SoC edge, cap only the direction leaving the band and split the cap by inverter.
+              saturation_fraction: 0.2
+              saturation_power: "{{ saturation_fraction * nom_power }}"
+              charge_saturated: "{{ soc_state >= soc_upper and zom_state < -saturation_power }}"
+              discharge_saturated: "{{ soc_state <= soc_lower and zom_state > saturation_power }}"
+              zom_sat: "{{ charge_saturated or discharge_saturated }}"
               num_active_next: >-
                 {% if nom_power <= 0 %} {# Prevent division by zero. #}
                   {{ 1 | int(0) }}
@@ -34,11 +41,15 @@ template:
                     {{ num_active }}  
                   {% endif %}
                 {% endif %}
+              active_denominator: "{{ max(num_active_next, 1) }}"
+              saturated_setpoint: "{{ saturation_power / active_denominator }}"
               setpoint: >-
-                {% if zom_sat %}
-                  {{ 0 }}
+                {% if charge_saturated %}
+                  {{ -saturated_setpoint }}
+                {% elif discharge_saturated %}
+                  {{ saturated_setpoint }}
                 {% else %}
-                  {{ zom_state / max(num_active_next, 1) }} {# Split demand across active inverters. #}
+                  {{ zom_state / active_denominator }}
                 {% endif %}
           # Update number of active inverters
           - action: number.set_value

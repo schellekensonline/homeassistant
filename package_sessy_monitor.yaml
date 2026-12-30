@@ -174,7 +174,8 @@ automation:
     description: >-
       Flags a battery that accepts commands but does not act (BMS error, 2026-12-06):
       a commanded floor/setpoint without the matching response in the Sessy's own grid
-      power. Does not switch anything off; the alarm is a notification plus
+      power. Commands in the normal SoC saturation direction are exempt. Does not switch
+      anything off; the alarm is a notification plus
       binary_sensor.sessy_setpoint_execution.
     mode: single
     max_exceeded: silent
@@ -203,6 +204,9 @@ automation:
           hyst: "{{ states('input_number.sessy_api_strategy_inverter_hysteresis_power') | float(250) | abs }}"
           patience: "{{ [states('input_number.sessy_execution_check_patience_minutes') | int(15), 5] | max }}"
           prev_streak: "{{ states('input_number.sessy_execution_fail_streak') | int(0) }}"
+          soc: "{{ states('sensor.sessy_battery_state_of_charge') | float(50) | round(0) }}"
+          soc_upper: 98
+          soc_lower: 2
           # Positive = discharge, negative = charge: the same sign convention as
           # script.sessy_set_power and sensor.sessy_grid_total_power.
           commanded: >-
@@ -213,6 +217,11 @@ automation:
             {% else %}
               0
             {% endif %}
+          # A full pack may taper or refuse charging, and an empty pack may taper or refuse
+          # discharging; neither is a failed command.
+          soc_limited: >-
+            {{ (commanded < 0 and soc >= soc_upper)
+               or (commanded > 0 and soc <= soc_lower) }}
           # Unavailable telemetry is neither evidence of failure nor forgiveness: the
           # streak stands until a numeric reading arrives (the telemetry-loss latch
           # owns the unavailable case).
@@ -220,8 +229,9 @@ automation:
             {{ states('sensor.sessy_grid_total_power') | float
                if states('sensor.sessy_grid_total_power') | is_number else none }}
       - choose:
-          # No explicit command anywhere (Off, plain ZoM, stale plan): clear the streak.
-          - conditions: "{{ commanded == 0 }}"
+          # No explicit command anywhere (Off, plain ZoM, stale plan) or a command held
+          # back by the SoC edge: clear the streak.
+          - conditions: "{{ commanded == 0 or soc_limited }}"
             sequence:
               - if:
                   - condition: template
@@ -261,9 +271,11 @@ automation:
                             message: >-
                               De Sessy reageert weer binnen de hysterese
                               (gecontroleerd {{ now().strftime('%d-%m %H:%M') }}).
-          # Command standing but no response: count the miss and raise the alarm once,
-          # when the patience window is crossed.
-          - conditions: "{{ commanded != 0 and measured is not none }}"
+          # Command standing but no response: only the 5-minute heartbeat counts a miss.
+          # Telemetry and command triggers may recover or abandon the streak, but must not
+          # accelerate the patience timer. Raise the alarm once when the window is crossed.
+          - conditions: >-
+              {{ trigger.id == 'tick' and commanded != 0 and measured is not none }}
             sequence:
               - action: input_number.set_value
                 target:
@@ -310,7 +322,8 @@ automation:
 # sessy_api_strategy_inverter_hysteresis_power, "a command exists" means the
 # floor/setpoint is non-zero (already gated by sessy_emhass_mode_deadband in the
 # mode logic), and the patience is the one new knob below. The streak helper counts
-# missed 5-minute checks; a fresh-herstart value of 0 simply means "no misses".
+# missed 5-minute checks; commands in the normal SoC saturation direction are exempt.
+# A fresh-start value of 0 simply means "no misses".
 
 input_number:
   sessy_execution_check_patience_minutes:
