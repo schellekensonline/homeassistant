@@ -120,8 +120,8 @@ script:
           # at run time and maps price lists positionally, so pass the available prices from now.
           # Round the prices and cap the horizon to the available quarters.
           #
-          # The terminal SoC target is only the battery's hardware floor. Surplus energy at the
-          # horizon end is valued by battery_soc_final_reward_factor instead of forcing a reserve.
+          # The terminal SoC target stays above the physical battery floor, leaving edge headroom
+          # for ZoM. Surplus energy at the horizon end is valued by battery_soc_final_reward_factor.
           #
           # Heat topology has three flows: HP -> DHW, HP -> shared house zone, and booster -> DHW.
           # The house zone switches direction from the heat-pump mode rather than keeping separate
@@ -148,6 +148,7 @@ script:
             {% set preview_mode = 'dhw' if preview_dhw
                  else (requested_preview if requested_preview in ['dhw', 'heat', 'cool'] else 'none') %}
             {% set previewing = preview_mode != 'none' %}
+            {% set battery_soc_final_target = 0.02 %}
             {# Floor the run start so both plans use the same current-quarter price window. #}
             {% set minute = now().minute %}
             {% set quarter_start = now().replace(minute=(minute - (minute % 15)), second=0, microsecond=0).isoformat() %}
@@ -450,7 +451,7 @@ script:
               "battery_charge_power_max": {{ battery_charge_max }},
               "battery_discharge_power_max": {{ battery_discharge_max }},
               "soc_init": {{ (soc_now / 100) | round(3) }},
-              "soc_final": 0.02{% if not day_ahead and send_thermal %},
+              "soc_final": {{ battery_soc_final_target }}{% if not day_ahead and send_thermal %},
               {# Only the MPC publish path needs these explicit thermal sensor IDs. #}
               "custom_predicted_temperature_id": [
                 {"entity_id": {{ (['sensor', 'temp_predicted0'] | join('.')) | tojson }}},

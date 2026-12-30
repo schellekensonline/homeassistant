@@ -217,11 +217,20 @@ automation:
             {% else %}
               0
             {% endif %}
+          battery_full: >-
+            {% set sessy = state_attr('sensor.sessy_power_status_data', 'sessy') | default({}, true) %}
+            {% set operating = sessy.get('operating_state') if sessy is mapping else none %}
+            {{ operating is mapping and operating.get('full', false) | bool }}
+          battery_empty: >-
+            {% set sessy = state_attr('sensor.sessy_power_status_data', 'sessy') | default({}, true) %}
+            {% set operating = sessy.get('operating_state') if sessy is mapping else none %}
+            {{ operating is mapping and operating.get('empty', false) | bool }}
           # A full pack may taper or refuse charging, and an empty pack may taper or refuse
-          # discharging; neither is a failed command.
-          soc_limited: >-
-            {{ (commanded < 0 and soc >= soc_upper)
-               or (commanded > 0 and soc <= soc_lower) }}
+          # discharging; neither is a failed command. The Sessy's own edge flags cover a
+          # device-side zero clamp while SoC/SoH are being refreshed.
+          battery_limited: >-
+            {{ (commanded < 0 and (soc >= soc_upper or battery_full))
+               or (commanded > 0 and (soc <= soc_lower or battery_empty)) }}
           # Unavailable telemetry is neither evidence of failure nor forgiveness: the
           # streak stands until a numeric reading arrives (the telemetry-loss latch
           # owns the unavailable case).
@@ -230,8 +239,8 @@ automation:
                if states('sensor.sessy_grid_total_power') | is_number else none }}
       - choose:
           # No explicit command anywhere (Off, plain ZoM, stale plan) or a command held
-          # back by the SoC edge: clear the streak.
-          - conditions: "{{ commanded == 0 or soc_limited }}"
+          # back by a battery edge: clear the streak.
+          - conditions: "{{ commanded == 0 or battery_limited }}"
             sequence:
               - if:
                   - condition: template
