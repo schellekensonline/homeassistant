@@ -3,13 +3,8 @@
 # JSON body for *both* optimisations, so the MPC (package_emhass_mpc.yaml) and the day-ahead
 # (package_emhass_dayahead.yaml) always describe the same house;
 # script.emhass_price_guard decides whether a run makes sense at all.
-rest_command:
-  emhass_open_meteo_forecast:
-    url: >-
-      https://api.open-meteo.com/v1/forecast?latitude={{ state_attr('zone.home', 'latitude') }}&longitude={{ state_attr('zone.home', 'longitude') }}&minutely_15=temperature_2m&forecast_days=2&timeformat=unixtime&timezone=UTC
-    method: GET
-    timeout: 30
-
+# EMHASS fetches its own Open-Meteo weather; a HA-side fetch was verified equivalent on
+# 2027-01-02 (A/B dry-run), so the payload no longer carries outdoor_temperature_forecast.
 script:
   # Build the JSON body for the two EMHASS optimisations. One script for both, so the MPC (every
   # 15 minutes) and the day-ahead (once a day, when tomorrow's prices arrive) always describe the
@@ -99,22 +94,7 @@ script:
         default: false
         selector:
           boolean:
-      block_outdoor_temperature:
-        name: "Block outdoor temperature (heat/cool)"
-        description: >-
-          Average outdoor temperature per local two-hour clock block and repeat it for the eight
-          quarters in that block. This is the default heat/cool forecast treatment.
-        default: true
-        selector:
-          boolean:
     sequence:
-      - if:
-          - condition: template
-            value_template: "{{ thermal | default(true) | bool }}"
-        then:
-          - action: rest_command.emhass_open_meteo_forecast
-            response_variable: weather_response
-            continue_on_error: true
       - variables:
           # Both plans start at the current quarter hour. EMHASS's day-ahead horizon also starts
           # at run time and maps price lists positionally, so pass the available prices from now.
@@ -142,8 +122,6 @@ script:
             {% set send_thermal = thermal | default(true) | bool %}
             {% set preview_dhw = preview_dhw | default(false) | bool %}
             {% set dry_run = dry_run | default(false) | bool %}
-            {% set block_outdoor_temperature =
-                 block_outdoor_temperature | default(true) | bool %}
             {% set requested_preview = preview_mode | default('none', true) %}
             {% set preview_mode = 'dhw' if preview_dhw
                  else (requested_preview if requested_preview in ['dhw', 'heat', 'cool'] else 'none') %}
@@ -193,57 +171,6 @@ script:
                  states('input_number.sessy_api_strategy_max_discharge_power') | int(3000)
                  if battery_in_plan else 0 %}
             {% if send_thermal %}
-            {# Pass the same 15-minute outdoor forecast to EMHASS and the HA Q calculation. #}
-            {% set weather_content = weather_response.content
-                 if weather_response is defined and weather_response.content is defined else {} %}
-            {% set weather_body = weather_content if weather_content is mapping
-                                  else weather_content | from_json %}
-            {% set weather_minutely = weather_body.get('minutely_15', {})
-                                      if weather_body is mapping else {} %}
-            {% set weather_times = weather_minutely.get('time', []) %}
-            {% set weather_temps = weather_minutely.get('temperature_2m', []) %}
-            {% set outdoor_forecast = namespace(list=[]) %}
-            {% for i in range(weather_times | length) %}
-              {% if weather_times[i] >= quarter_start_ts
-                    and outdoor_forecast.list | length < n %}
-                {% set outdoor_forecast.list = outdoor_forecast.list
-                     + [weather_temps[i] | float(0)] %}
-              {% endif %}
-            {% endfor %}
-            {% set outdoor_forecast_ready = outdoor_forecast.list | length >= n %}
-            {% if block_outdoor_temperature and outdoor_forecast_ready %}
-              {% set outdoor_blocks = namespace(keys=[], sums=[], counts=[]) %}
-              {% set outdoor_origin = quarter_start | as_datetime %}
-              {% for i in range(n) %}
-                {% set block_point = outdoor_origin + timedelta(minutes=15 * i) %}
-                {% set block_start = block_point.replace(hour=(block_point.hour // 2) * 2,
-                                                         minute=0, second=0, microsecond=0).isoformat() %}
-                {% if block_start not in outdoor_blocks.keys %}
-                  {% set outdoor_blocks.keys = outdoor_blocks.keys + [block_start] %}
-                  {% set outdoor_blocks.sums = outdoor_blocks.sums + [0.0] %}
-                  {% set outdoor_blocks.counts = outdoor_blocks.counts + [0] %}
-                {% endif %}
-                {% set block_idx = outdoor_blocks.keys.index(block_start) %}
-                {% set outdoor_blocks.sums =
-                     outdoor_blocks.sums[:block_idx]
-                     + [outdoor_blocks.sums[block_idx] + outdoor_forecast.list[i]]
-                     + outdoor_blocks.sums[block_idx + 1:] %}
-                {% set outdoor_blocks.counts =
-                     outdoor_blocks.counts[:block_idx]
-                     + [outdoor_blocks.counts[block_idx] + 1]
-                     + outdoor_blocks.counts[block_idx + 1:] %}
-              {% endfor %}
-              {% set outdoor_blocked = namespace(list=[]) %}
-              {% for i in range(n) %}
-                {% set block_point = outdoor_origin + timedelta(minutes=15 * i) %}
-                {% set block_start = block_point.replace(hour=(block_point.hour // 2) * 2,
-                                                         minute=0, second=0, microsecond=0).isoformat() %}
-                {% set block_idx = outdoor_blocks.keys.index(block_start) %}
-                {% set outdoor_blocked.list = outdoor_blocked.list
-                     + [(outdoor_blocks.sums[block_idx] / outdoor_blocks.counts[block_idx]) | round(2)] %}
-              {% endfor %}
-              {% set outdoor_forecast.list = outdoor_blocked.list %}
-            {% endif %}
             {% set ba = 'sensor.building_parameters' %}
             {% set room_source = states['sensor.therma_v_room_temperature'] %}
             {% set room_fallback =
@@ -443,7 +370,6 @@ script:
             {
               "load_cost_forecast": {{ incl_rounded | to_json }},
               "prod_price_forecast": {{ excl_rounded | to_json }},
-              {% if outdoor_forecast_ready %}"outdoor_temperature_forecast": {{ outdoor_forecast.list[:n] | to_json }},{% endif %}
               "prediction_horizon": {{ n }},
               {% if day_ahead or dry_run %}"lp_solver_timeout": 90,{% endif %}
               {# Match actuator limits so EMHASS cannot plan power the Sessy will clip. #}

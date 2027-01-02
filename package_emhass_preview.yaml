@@ -125,12 +125,6 @@ script:
         selector:
           select:
             options: ["dhw", "heat", "cool"]
-      block_outdoor_temperature:
-        name: "Block outdoor temperature (heat/cool)"
-        description: "Repeat one outdoor temperature per local two-hour block."
-        default: true
-        selector:
-          boolean:
     sequence:
       - variables:
           preview_mode: >-
@@ -142,7 +136,6 @@ script:
           thermal: true
           preview_mode: "{{ preview_mode }}"
           dry_run: true
-          block_outdoor_temperature: "{{ block_outdoor_temperature | default(true) }}"
         response_variable: preview_payload
       - action: rest_command.emhass_dry_run_naive_mpc_optim
         data:
@@ -167,7 +160,6 @@ script:
             {% set payload_raw = preview_payload.body | default({}) %}
             {% set payload_body = payload_raw if payload_raw is mapping
                                   else payload_raw | from_json %}
-            {% set outdoor_plan = payload_body.outdoor_temperature_forecast | default([]) %}
             {% set space_source = payload_body.heat_topology.sources[1] | default({}) %}
             {% set acc = namespace(items=[], hp_kwh=0.0, booster_kwh=0.0,
                                  total_kwh=0.0, heat_demand_kwh=0.0, nonzero=0,
@@ -332,8 +324,7 @@ script:
               {% set temperature = entry['predicted_temp_heater' ~ heater] | default(0) | float(0) %}
               {% set target = entry['target_temp_heater' ~ heater] | default(none) %}
               {% set heat_demand_kwh = entry['heating_demand_heater' ~ heater] | default(0) | float(0) %}
-              {% set t_out = outdoor_plan[current_idx] | default(
-                              states('sensor.therma_v_outside_temperature_filtered')) | float(0) %}
+              {% set t_out = states('sensor.therma_v_outside_temperature_filtered') | float(0) %}
               {% if preview_mode == 'cool' %}
                 {% set t_supply = space_source.supply_temperature | default(16) | float %}
                 {% set eta_carnot = space_source.carnot_efficiency | default(0.45) | float %}

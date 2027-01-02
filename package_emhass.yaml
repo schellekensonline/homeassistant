@@ -194,21 +194,6 @@ template:
         device_class: battery
         state: "{{ states('sensor.sessy_battery_state_of_charge') | int(0) }}"
 
-      # Optional: PV forecast from Forecast.Solar, used instead of EMHASS's own pvlib model.
-      - name: "EMHASS PV Forecast"
-        unit_of_measurement: "W"
-        device_class: power
-        state: >-
-          {% set tot_east_w = states('sensor.power_production_now_east') | float(0) %}
-          {% set tot_west_w = states('sensor.power_production_now_west') | float(0) %}
-          {% set tot_pv = tot_east_w + tot_west_w %}
-          {# Cap at the GoodWe's output limit: the two arrays can forecast above what it delivers #}
-          {% if tot_pv > 8800 %}
-            8800
-          {% else %}
-            {{ tot_pv | round(0) }}
-          {% endif %}
-
       # How much price data the MPC has to plan with: the number of quarter hours from the
       # current quarter until the last known price. The price list holds whole days (96
       # quarters each), so this is ~96 in the morning (only today is published) and 97-192
