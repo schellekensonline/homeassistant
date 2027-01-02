@@ -14,7 +14,7 @@ input_number:
     min: 0
     max: 100 # Deliberately high ceiling so it never limits a valid tariff value.
     step: 0.00001
-    initial: 0.09161
+    initial: 0.08802
     mode: box
     unit_of_measurement: "€"
   electric_energy_selling_tax_ex:
